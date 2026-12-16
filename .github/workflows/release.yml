@@ -81,3 +81,10 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
         env:
           GH_TOKEN: ${{ github.token }}
+      # Asks areguig/homebrew-tap to pick up this release; without the secret, the tap's 6-hourly schedule does it.
+      - name: Update the Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "HOMEBREW_TAP_TOKEN is not set; skipping"; exit 0; fi
+          gh api repos/areguig/homebrew-tap/dispatches -f event_type=release -f 'client_payload[project]=petit-poucet'
