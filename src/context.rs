@@ -5,8 +5,9 @@ use crate::note::Place;
 use crate::sync_conflict::Conflict;
 use crate::vault::{PREFERENCES, PROJECTS, Vault};
 
-const RULES_BODY: &str = "Memory is for what a later session can't re-derive: the user's decisions, rules and corrections, \
-and facts you verified that the code, git history or the repo's docs don't already record. \
+const RULES_BODY: &str = "Memory is for what a later session will use and can't re-derive: the user's decisions, rules \
+and corrections, and facts you verified that no file, git history or command shows again, in the repo or elsewhere. \
+It is no record of what a session did, and a go-ahead for one action is no standing decision. \
 Open only the notes a task needs with memory_read. Pass your working directory as project_dir.
 - One short fact per note, with its `source`: the user's words, or the file or command that verified it, and when. \
 Search first and update a note rather than add a near-duplicate; read a note before changing or deleting it.
