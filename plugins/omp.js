@@ -6,7 +6,8 @@ const EXE = __PETIT_POUCET__;
 
 // The reply of `petit-poucet hook <event>`, which prints nothing when it has nothing to say.
 function hook(event, input) {
-  const run = spawnSync(EXE, ["hook", event, "--agent", "omp"], { input: JSON.stringify(input), encoding: "utf8" });
+  // Past the vault lock's 20 s wait: a stuck hook then costs this turn its memory, never the session.
+  const run = spawnSync(EXE, ["hook", event, "--agent", "omp"], { input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 });
   try {
     return JSON.parse(run.stdout);
   } catch {
