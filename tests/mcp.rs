@@ -960,14 +960,159 @@ fn a_review_counts_a_usage_conflict_copy_once() {
     assert!(!is_error, "{moved}");
     let (pages, _) = review_pages(&mut client, true);
     assert!(
-        pages.concat().contains("| 7r 2026-10-22 | counted"),
-        "{pages:?}"
+        !pages.concat().contains("| 7r"),
+        "the other machines' counts restart on a move: {pages:?}"
     );
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         usage(4, "2026-10-26"),
         "the copy is left as synced"
     );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// Each machine writes only its own usage file, so Syncthing never sees two machines change the same one (#234).
+#[test]
+fn a_move_or_delete_leaves_other_machines_usage_files_alone() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    for title in ["Counted", "Dropped"] {
+        let (is_error, saved) = client.call(
+            "memory_save",
+            json!({"type": "user", "scope": "all repos", "title": title, "summary": title.to_lowercase(),
+                   "fact": "A fact.", "source": "the user on 2026-10-30", "how_to_apply": "Always."}),
+        );
+        assert!(!is_error, "{saved}");
+    }
+    std::fs::create_dir(vault.join(".usage")).unwrap();
+    let other = vault.join(".usage/other.json");
+    let other_text = r#"{"notes": {"Preferences/counted": {"reads": 2, "last_read": "2026-10-22"}, "Preferences/dropped": {"reads": 3, "last_read": "2026-10-23"}}}"#;
+    std::fs::write(&other, other_text).unwrap();
+    let (is_error, read) = client.call("memory_read", json!({"path": "Preferences/counted"}));
+    assert!(!is_error, "{read}");
+
+    let (is_error, moved) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/counted", "new_path": "Preferences/moved"}),
+    );
+    assert!(!is_error, "{moved}");
+    let (_, _) = client.call("memory_read", json!({"path": "Preferences/dropped"}));
+    let (is_error, deleted) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/dropped", "reason": "test"}),
+    );
+    assert!(!is_error, "{deleted}");
+
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), other_text);
+    let (pages, _) = review_pages(&mut client, true);
+    let text = pages.concat();
+    let today = jiff::Zoned::now().date();
+    assert!(
+        text.contains(&format!("| 1r {today} | counted")),
+        "this machine's read follows the move, the other's restart: {text}"
+    );
+    assert!(!text.contains("dropped"), "{text}");
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// A damaged usage file keeps its bytes: no move or delete replaces this machine's counts with empty ones.
+#[test]
+fn a_move_or_delete_leaves_a_damaged_usage_file_as_it_is() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    for title in ["Counted", "Other"] {
+        let (is_error, saved) = client.call(
+            "memory_save",
+            json!({"type": "user", "scope": "all repos", "title": title, "summary": title,
+                   "fact": "A fact.", "source": "the user on 2026-10-30", "how_to_apply": "Always."}),
+        );
+        assert!(!is_error, "{saved}");
+    }
+    client.call("memory_read", json!({"path": "Preferences/counted"}));
+    let own = std::fs::read_dir(vault.join(".usage"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let damaged = b"{\"notes\": {\"Preferences/counted\": {\"reads\": 7".to_vec();
+    std::fs::write(&own, &damaged).unwrap();
+
+    let (is_error, moved) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/other", "new_path": "Preferences/moved"}),
+    );
+    assert!(
+        !is_error && moved.contains("\nwarning: usage counts not moved: "),
+        "{moved}"
+    );
+    client.call("memory_read", json!({"path": "Preferences/moved"}));
+    let (is_error, deleted) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/moved", "reason": "test"}),
+    );
+    assert!(
+        !is_error && deleted.contains("\nwarning: usage counts not moved: "),
+        "{deleted}"
+    );
+    assert_eq!(std::fs::read(&own).unwrap(), damaged);
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_move_or_delete_whose_usage_counts_cannot_follow_still_succeeds() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Counted", "summary": "counted",
+               "fact": "A fact.", "source": "the user on 2026-10-30", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error, "{saved}");
+    // A file where the usage folder should be: no usage file can be written.
+    std::fs::write(vault.join(".usage"), "").unwrap();
+
+    let (is_error, moved) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/counted", "new_path": "Preferences/moved"}),
+    );
+    assert!(!is_error, "{moved}");
+    assert!(
+        moved.starts_with("moved Preferences/counted to Preferences/moved")
+            && moved.contains("\nwarning: usage counts not moved: "),
+        "{moved}"
+    );
+    assert!(vault.join("Preferences/moved.md").is_file());
+
+    client.call("memory_read", json!({"path": "Preferences/moved"}));
+    let (is_error, deleted) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/moved", "reason": "test"}),
+    );
+    assert!(!is_error, "{deleted}");
+    assert!(
+        deleted.contains("\nwarning: usage counts not moved: "),
+        "{deleted}"
+    );
+    assert!(!vault.join("Preferences/moved.md").exists());
     drop(client);
     assert!(child.wait().unwrap().success());
 }
