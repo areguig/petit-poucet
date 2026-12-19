@@ -1,19 +1,40 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use crate::state;
+use crate::{git, state};
+
+// Outlasts a stuck git, which the holder stops after git::TIME_LIMIT; past it, the holder is stuck itself (#231).
+const WAIT: Duration = Duration::from_secs(20);
+const _: () = assert!(WAIT.as_secs() > git::TIME_LIMIT.as_secs());
 
 // Every agent runs its own server: vault changes take this lock, released when the file is dropped.
 pub fn vault(root: &Path) -> Result<File, String> {
+    let path = state::dir(root)?.join("lock");
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(state::dir(root)?.join("lock"))
+        .open(&path)
         .map_err(|e| format!("cannot open the vault lock: {e}"))?;
-    file.lock()
-        .map_err(|e| format!("cannot lock the vault: {e}"))?;
-    Ok(file)
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "another petit-poucet process holds the vault lock ({}), still after {} s",
+                    path.display(),
+                    WAIT.as_secs()
+                ));
+            }
+            Err(TryLockError::Error(e)) => return Err(format!("cannot lock the vault: {e}")),
+        }
+    }
 }
 
 #[cfg(test)]
