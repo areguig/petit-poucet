@@ -850,6 +850,21 @@ fn setup(home: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), stdout(&output))
 }
 
+// A PATH folder holding the host's git alone, for a test about a program missing from PATH.
+fn only_git_on_path() -> TempDir {
+    let git = format!("git{}", std::env::consts::EXE_SUFFIX);
+    let host_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join(&git))
+        .find(|path| path.is_file())
+        .unwrap();
+    let bin = TempDir::new().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&host_git, bin.path().join(&git)).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&host_git, bin.path().join(&git)).unwrap();
+    bin
+}
+
 fn write(home: &Path, path: &str, text: &str) {
     let path = home.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -981,16 +996,7 @@ fn sync_without_syncthing_says_how_to_install_it() {
     let text = fs::read_to_string(&stignore).unwrap();
     fs::write(&stignore, format!("!/Index.md\n{text}")).unwrap();
     // Only git on PATH: Syncthing may be installed next to the host's git (#175).
-    let git = format!("git{}", std::env::consts::EXE_SUFFIX);
-    let host_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join(&git))
-        .find(|path| path.is_file())
-        .unwrap();
-    let bin = TempDir::new().unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&host_git, bin.path().join(&git)).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&host_git, bin.path().join(&git)).unwrap();
+    let bin = only_git_on_path();
 
     // A fresh machine often has no git identity yet: the files are written all the same (#140).
     let output = without_git_identity(&mut petit_poucet(home.path()))
@@ -1755,19 +1761,48 @@ fn setup_wires_opencode_in_and_out() {
     assert!(!config.join("agents/memory-cleanup.md").exists());
 }
 
+// An omp that can't turn on its transcript presenters still gets the memory (#260).
+#[test]
+fn setup_wires_omp_when_its_presenters_setting_cannot_be_set() {
+    let home = TempDir::new().unwrap();
+    write(home.path(), ".omp/agent/mcp.json", "{}");
+    let bin = only_git_on_path();
+    let output = petit_poucet(home.path())
+        .env("PATH", bin.path())
+        .args(["setup", "--agent", "omp"])
+        .output()
+        .unwrap();
+    let out = stdout(&output);
+    assert!(
+        out.contains("omp: set up (MCP server in mcp.json, extension in extensions/petit-poucet.js); memory work drawn in full: can't run `omp`"),
+        "{out}"
+    );
+    assert!(
+        home.path()
+            .join(".omp/agent/extensions/petit-poucet.js")
+            .is_file()
+    );
+}
+
 #[test]
 fn setup_wires_omp_in_and_out() {
     let home = TempDir::new().unwrap();
     let config = home.path().join(".omp/agent");
     let mine = r#"{"mcpServers": {"other": {"url": "http://localhost:1"}}}"#;
     write(home.path(), ".omp/agent/mcp.json", mine);
+    // Already set, so setup runs no `omp`; the omp agent check covers `omp config set`.
+    write(
+        home.path(),
+        ".omp/agent/config.yml",
+        "extensionRenderers:\n  transcriptPresenters: true\n",
+    );
     let exe = dunce::canonicalize(Path::new(env!("CARGO_BIN_EXE_petit-poucet"))).unwrap();
 
     let (ok, out) = setup(home.path(), &[]);
     assert!(ok, "{out}");
     assert!(
         out.contains(
-            "omp: set up (MCP server in mcp.json, extension in extensions/petit-poucet.js)\n"
+            "omp: set up (MCP server in mcp.json, extension in extensions/petit-poucet.js, compact memory rows in config.yml)\n"
         ),
         "{out}"
     );

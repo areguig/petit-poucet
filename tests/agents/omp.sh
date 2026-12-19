@@ -6,9 +6,11 @@
 export REVIEW_TOOL=mcp__petit_poucet_memory_review
 export READ_TOOL=mcp__petit_poucet_memory_read READ_ARGS='{"path": "{name}"}'
 export SAVE_TOOL=mcp__petit_poucet_memory_save SAVE_ARGS="$preference_json"
-start_model
-mkdir -p "$HOME/.omp/agent"
-cat > "$HOME/.omp/agent/models.yml" <<YAML
+# The mock model as omp's provider.
+use_mock_model() {
+  start_model
+  mkdir -p "$HOME/.omp/agent"
+  cat > "$HOME/.omp/agent/models.yml" <<YAML
 providers:
   mock:
     baseUrl: $model_url/v1
@@ -16,7 +18,18 @@ providers:
     api: openai-completions
     models: [{id: mock, name: mock}]
 YAML
-has "$("$pp" setup)" '^omp: set up'
+}
+use_mock_model
+# A named profile in the environment would otherwise take omp's setting away from the folder setup works on.
+# Run from a project whose own omp config is invalid: omp would quarantine it if setup ran omp there.
+project_config="$HOME/project/.omp/config.yml"
+mkdir -p "$(dirname "$project_config")"
+printf -- '- not a mapping\n' > "$project_config"
+has "$(cd "$HOME/project" && OMP_PROFILE=elsewhere "$pp" setup)" '^omp: set up'
+[ "$(cat "$project_config")" = "- not a mapping" ] || fail "setup changed or moved the project's omp config"
+[ ! -e "$HOME/.omp/profiles/elsewhere" ] || fail "setup wrote into omp's named profile"
+# The extension's memory rows are drawn only with this setting, which omp keeps off by default.
+[ "$(omp config get extensionRenderers.transcriptPresenters)" = true ] || fail "setup left omp's transcript presenters off"
 doctor
 oversize_memory omp
 # A subagent of its own folder: omp skips ~/.claude/agents.
@@ -46,6 +59,15 @@ cd "$(mktemp -d)"
 omp -p --model mock/mock --no-title --approval-mode yolo petit-poucet-save </dev/null >/dev/null
 cd "$repo"
 check_save
+
+# What the user sees (#260): interactive omp, with a mock model whose memory check searches and saves.
+kill "$model_pid"
+: > "$calls"
+export CHECK_SEARCH_TOOL=mcp__petit_poucet_memory_search CHECK_SEARCH_ARGS='{"query": "probe", "project_dir": "/tmp"}'
+export ANSWER="The answer the user wants to read." CHECK_DONE="Memory checked."
+export SAVE_ARGS='{"type": "feedback", "scope": "all repos", "title": "Screen probe", "summary": "screen probe", "fact": "A fact.", "source": "the agent test", "how_to_apply": "Never."}'
+use_mock_model
+node "$repo/tests/agents/omp_screen.mjs" "$calls" || fail "interactive omp didn't draw the memory check as one row below the answer"
 
 has "$("$pp" setup --check)" '^omp: set up'
 
