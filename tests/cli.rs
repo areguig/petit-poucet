@@ -781,6 +781,71 @@ fn stop_reminder_asks_for_no_fixed_reply_and_a_short_one_when_nothing_is_saved()
     }
 }
 
+// `claude -p` and Agent SDK clients (an ACP front end) have nobody to read the reminder; missing or unknown, it stays (#245).
+// A resumed conversation goes on in the same transcript, its new lines marked by the run that resumed it.
+#[test]
+fn claude_reminds_only_in_sessions_a_person_started() {
+    let home = TempDir::new().unwrap();
+    let transcript_of = |name: &str, entrypoints: &[Option<&str>]| {
+        let path = home.path().join(format!("{name}.jsonl"));
+        let mut lines = String::from("{\"type\":\"summary\"}\n");
+        for entrypoint in entrypoints {
+            let entry = entrypoint.map_or(
+                serde_json::json!({"type": "user"}),
+                |e| serde_json::json!({"type": "user", "entrypoint": e}),
+            );
+            lines += &format!("{entry}\n");
+        }
+        std::fs::write(&path, lines).unwrap();
+        path
+    };
+    let transcript = |name: &str, entrypoint: Option<&str>| transcript_of(name, &[entrypoint]);
+    let reminded = |name: &str, transcript: Option<std::path::PathBuf>| {
+        let event =
+            serde_json::json!({"session_id": format!("{name}-245"), "transcript_path": transcript})
+                .to_string();
+        (0..3)
+            .map(|_| hook(home.path(), &["stop", "--agent", "claude"], &event))
+            .any(|reply| !reply.is_empty())
+    };
+    assert!(!reminded(
+        "print",
+        Some(transcript("print", Some("sdk-cli")))
+    ));
+    assert!(!reminded("sdk", Some(transcript("sdk", Some("sdk-ts")))));
+    assert!(reminded(
+        "terminal",
+        Some(transcript("terminal", Some("cli")))
+    ));
+    assert!(reminded(
+        "ide",
+        Some(transcript("ide", Some("claude-vscode")))
+    ));
+    assert!(!reminded(
+        "resumed-headless",
+        Some(transcript_of(
+            "resumed-headless",
+            &[Some("cli"), Some("sdk-cli")]
+        ))
+    ));
+    assert!(reminded(
+        "resumed-terminal",
+        Some(transcript_of(
+            "resumed-terminal",
+            &[Some("sdk-cli"), Some("cli")]
+        ))
+    ));
+    // A later record that only mentions the word sets no mode.
+    let titled = transcript("titled", Some("sdk-cli"));
+    let mut lines = fs::read_to_string(&titled).unwrap();
+    lines += "{\"type\":\"summary\",\"summary\":\"entrypoint\"}\n";
+    fs::write(&titled, lines).unwrap();
+    assert!(!reminded("titled", Some(titled)));
+    assert!(reminded("unmarked", Some(transcript("unmarked", None))));
+    assert!(reminded("missing", Some(home.path().join("missing.jsonl"))));
+    assert!(reminded("none", None));
+}
+
 #[test]
 fn stop_reminds_at_the_third_stop_then_every_tenth() {
     let home = TempDir::new().unwrap();
