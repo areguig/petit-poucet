@@ -1672,7 +1672,7 @@ fn setup_wires_antigravity_in_and_out() {
         mcp["mcpServers"]["petit-poucet"]["command"],
         exe.display().to_string()
     );
-    assert!(read("hooks.json")["petit-poucet"]["PreInvocation"].is_array());
+    assert!(read("hooks.json")["petit-poucet"]["SessionStart"].is_array());
     assert!(
         out.ends_with(&format!(
             "Antigravity CLI skills: installed in {} (with the memory-cleanup subagent)\n",
@@ -1818,7 +1818,7 @@ fn antigravity_hooks_reply_in_antigravity_format() {
         .args(["init", vault.to_str().unwrap()])
         .assert()
         .success();
-    let event = serde_json::json!({"conversationId": "a-1", "workspacePaths": [home.path()], "invocationNum": 0});
+    let event = serde_json::json!({"conversationId": "a-1", "workspacePaths": [home.path()]});
     let start: serde_json::Value = serde_json::from_str(&hook(
         home.path(),
         &["session-start", "--agent", "antigravity"],
@@ -1826,7 +1826,7 @@ fn antigravity_hooks_reply_in_antigravity_format() {
     ))
     .unwrap();
     assert!(
-        start["injectSteps"][0]["ephemeralMessage"]
+        start["injectSteps"][0]["systemMessage"]["systemMessage"]
             .as_str()
             .unwrap()
             .starts_with("Agent memory (petit-poucet)"),

@@ -161,8 +161,10 @@ impl Agent {
             }),
             Agent::Copilot => json!({"additionalContext": context}),
             Agent::Cursor => json!({"additional_context": context}),
-            // Sent before every model call; an ephemeral message is never kept in the history.
-            Agent::Antigravity => json!({"injectSteps": [{"ephemeralMessage": context}]}),
+            // Sent once per session; the step stays in the conversation for the later calls.
+            Agent::Antigravity => {
+                json!({"injectSteps": [{"systemMessage": {"systemMessage": context}}]})
+            }
             // Read by petit-poucet's own plugin, which adds it to every model call.
             Agent::Opencode | Agent::Omp => json!({"context": context}),
             // Added to the user's message.
