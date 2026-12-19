@@ -47,6 +47,19 @@ fn an_agent_saves_finds_and_reads_a_note() {
             "memory_search"
         ]
     );
+    let mut always_loaded: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["_meta"]["anthropic/alwaysLoad"] == true)
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    always_loaded.sort();
+    assert_eq!(
+        always_loaded,
+        ["memory_read", "memory_save", "memory_search"],
+        "Claude Code loads these schemas up front instead of letting agents guess the arguments"
+    );
 
     let (is_error, missing) = client.call("memory_index", json!({}));
     assert!(

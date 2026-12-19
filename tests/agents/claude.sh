@@ -26,11 +26,12 @@ start_model
 cd "$(mktemp -d)"
 resume=
 for turn in one two three; do
-  ANTHROPIC_BASE_URL="$model_url" ANTHROPIC_API_KEY=dummy claude -p $resume "$turn" </dev/null >/dev/null
+  # Tool search on, as for users on Anthropic's API: the tools every session uses must still come with their schemas.
+  ENABLE_TOOL_SEARCH=true ANTHROPIC_BASE_URL="$model_url" ANTHROPIC_API_KEY=dummy claude -p $resume "$turn" </dev/null >/dev/null
   resume=--continue
 done
 cd "$repo"
-check_calls mcp__petit-poucet__memory_search
+check_calls mcp__petit-poucet__memory_search --loaded=mcp__petit-poucet__memory_read,mcp__petit-poucet__memory_save,mcp__petit-poucet__memory_search
 check_update
 
 big_vault

@@ -28,3 +28,5 @@ jobs:
       - run: cargo test --no-fail-fast
       - run: sh tests/agents/lib.test.sh
         shell: bash
+      - run: node --test tests/agents/*.test.mjs
+        shell: bash
