@@ -299,6 +299,12 @@ Scope decided 2026-10-26 (owner): one memory for coding agents on a laptop and a
 - #253 a short name written with its folder (`Topics/lab/short-name`), as agents do after a folder heading, now finds the note like the short name alone. Found in omp on the installed 0.8.0. **Built 2026-11-17.**
 - Moved out: #217 search benchmark (dropped by the owner 2026-11-16).
 
+### 0.9: fixes first (decided 2026-12-19)
+Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, #166, with #15, #24, #147, #167, #244) moves to 0.10. The scope comes from a review of real Claude Code, Codex and omp sessions since 0.8.0 and from the agent CI runs on the latest releases. One PR per issue into `v0.9`; GitHub milestone `v0.9.0` holds the list.
+- Found in the sessions: #258 Claude Code defers the tools' schemas and agents guess the arguments; #260 in omp the memory check after an answer pushes the answer out of view; #245 a reminder when the session has no memory tools; #210 "nothing to save" replies; #242 over-saving and long notes, which also make saves slow (the time goes to the model writing the note, petit-poucet answers in under a second: #259 closed after measuring); #124 the cleanup reminder tied to the session-start budget.
+- Harness changes: #261 Antigravity sends the memory on every model call; #262 Claude Code skips MCP servers in untrusted folders; #263 review agent releases since 0.8.0 and bump the CI pins.
+- Bugs left open: #231, #234. The other bugs listed open (#169, #171, #173–#177, #179–#181, #183, #186, #187) had shipped in 0.7.1 and #228 in 0.8.0; their issues were closed on 2026-12-19.
+
 ### Later, only when needed
 - Homebrew tap and `cargo install`, once the install script has users.
 - Search that scales: better ranking (stems, BM25) once vaults reach several hundred notes; semantic search stays optional behind `memory_search`.
