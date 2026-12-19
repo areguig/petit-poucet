@@ -277,8 +277,10 @@ impl Server {
         for file in &rewritten {
             self.reads.refresh(&self.config.vault, file);
         }
-        usage::relocate(&self.config.vault, &path, None)?;
-        Ok(reply)
+        Ok(with_relocated_usage(
+            reply,
+            usage::relocate(&self.config.vault, &path, None),
+        ))
     }
 
     #[tool(description = "Rename a note or move it to another scope, rewriting every link to it.")]
@@ -297,8 +299,10 @@ impl Server {
         for file in &rewritten {
             self.reads.refresh(&self.config.vault, file);
         }
-        usage::relocate(&self.config.vault, &path, Some(&new_path))?;
-        Ok(reply)
+        Ok(with_relocated_usage(
+            reply,
+            usage::relocate(&self.config.vault, &path, Some(&new_path)),
+        ))
     }
 
     #[tool(
@@ -336,6 +340,14 @@ impl Server {
             })
             .collect();
         Ok(lines.join("\n"))
+    }
+}
+
+// The change is already made and committed: usage bookkeeping failing only adds a line.
+fn with_relocated_usage(reply: String, relocated: Result<(), String>) -> String {
+    match relocated {
+        Ok(()) => reply,
+        Err(e) => format!("{reply}\nwarning: usage counts not moved: {e}"),
     }
 }
 
