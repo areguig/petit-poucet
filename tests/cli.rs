@@ -362,6 +362,45 @@ fn session_start_injects_rules_and_the_project_index() {
     );
 }
 
+// Memory's purpose, said the same way where agents read it: session start, the stop reminder and the memory skill (#242).
+#[test]
+fn the_rules_the_reminder_and_the_skill_say_what_memory_is_for() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let event = serde_json::json!({"cwd": home.path(), "session_id": "purpose-242"}).to_string();
+    let start: serde_json::Value = serde_json::from_str(&hook(
+        home.path(),
+        &["session-start", "--agent", "claude"],
+        &event,
+    ))
+    .unwrap();
+    let rules = start["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The reminder comes at the third stop.
+    let mut reminder = String::new();
+    for _ in 0..3 {
+        reminder = hook(home.path(), &["stop", "--agent", "claude"], &event);
+    }
+    let skill =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/memory/SKILL.md"))
+            .unwrap();
+    for (name, text) in [("rules", rules), ("reminder", reminder), ("skill", skill)] {
+        for part in [
+            "a later session will use",
+            "no file, git history or command shows again",
+            "go-ahead for one action",
+        ] {
+            assert!(text.contains(part), "{name} lacks {part:?}: {text}");
+        }
+    }
+}
+
 #[test]
 fn session_start_ignores_a_project_of_another_repo_with_the_same_folder_name() {
     let home = TempDir::new().unwrap();
