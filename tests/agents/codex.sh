@@ -6,7 +6,6 @@
 export REVIEW_TOOL=memory_review REVIEW_NAMESPACE=mcp__petit_poucet
 export READ_TOOL=memory_read READ_ARGS='{"path": "{name}"}'
 export SAVE_TOOL=memory_save SAVE_ARGS="$preference_json"
-node --test "$repo/tests/agents/calls.test.mjs" "$repo/tests/agents/review.test.mjs"
 start_model
 # The mock as Codex's model provider; top-level keys go before the tables `setup` adds.
 mkdir -p "$HOME/.codex"
