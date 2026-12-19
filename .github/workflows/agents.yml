@@ -31,7 +31,7 @@ jobs:
           - { agent: opencode, version: 2.3.2, install: "npm install -g @opencode/cli@$VERSION" }
           # omp runs on Bun; bun's global bin folder isn't on the Path by default.
           - agent: omp
-            version: 18.17.0
+            version: 19.8.2
             install: bun install -g @oh-my-pi/pi-coding-agent@$VERSION && echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
             install-windows: bun install -g @oh-my-pi/pi-coding-agent@$VERSION; Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.bun\bin"
           # Cursor's installer has its release hard-coded and takes no version: always the latest.
