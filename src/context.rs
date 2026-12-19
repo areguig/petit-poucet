@@ -210,10 +210,16 @@ fn conflict_detail(vault: &Vault, conflict: &Conflict) -> String {
     }
 }
 
-fn fallback(max: usize, notes: usize) -> View {
-    let text = format!(
+// Keeps each notice that still fits: some harnesses tell the user nothing but what the agent relays.
+fn fallback(max: usize, notes: usize, lead: &str) -> View {
+    let mut text = format!(
         "Agent memory (petit-poucet) is over the {max}-byte session budget: {notes} notes not loaded. Use memory_search."
     );
+    for line in lead.lines() {
+        if text.len() + 1 + line.len() <= max {
+            text = format!("{text}\n{line}");
+        }
+    }
     let end = text.floor_char_boundary(max);
     View {
         text: text[..end].to_string(),
@@ -256,7 +262,7 @@ pub fn session_view(vault: &Vault, project: Option<&str>, notices: &[String], ma
             left_items: left.items(),
             left_out: left.summary(),
         },
-        None => fallback(max, pool.notes()),
+        None => fallback(max, pool.notes(), &lead),
     }
 }
 
