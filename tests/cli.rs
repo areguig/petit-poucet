@@ -357,7 +357,8 @@ fn session_start_injects_rules_and_the_project_index() {
     assert_eq!(
         claude["systemMessage"],
         format!(
-            "🪨 petit-poucet · 8 notes loaded (preferences + alpha), 2 notes, the topics list left out of the {max}-byte budget: ask your agent to tidy your memory"
+            "🪨 petit-poucet · 8 notes loaded (preferences + alpha), 2 notes, the topics list left out of the {max}-byte budget\n\
+             🪨 petit-poucet · a memory cleanup is due (this session's notes overflow its {max}-byte budget): ask to tidy your memory"
         )
     );
 }
@@ -622,6 +623,93 @@ fn session_start_reminds_of_a_due_cleanup() {
             .contains("cleanup is due"),
         "{claude}"
     );
+}
+
+// A session that no longer loads all its notes proposes a cleanup, whatever the changed-notes threshold (#124).
+#[test]
+fn session_start_proposes_a_cleanup_once_its_notes_overflow_the_budget() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    copy_dir(Path::new(FIXTURE), &vault);
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let config = home.path().join(".config/petit-poucet/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        text.replace(
+            "session_start_max_bytes = 8000",
+            "session_start_max_bytes = 2000",
+        ),
+    )
+    .unwrap();
+    let cleaned = jiff::Timestamp::now();
+    fs::write(vault.join(".last-cleanup"), format!("{cleaned:.9}\n")).unwrap();
+    let alpha_checkout = home.path().join("alpha");
+    fs::create_dir(&alpha_checkout).unwrap();
+    let event = serde_json::json!({"cwd": alpha_checkout}).to_string();
+    let start = || -> String {
+        let reply: serde_json::Value = serde_json::from_str(&hook(
+            home.path(),
+            &["session-start", "--agent", "claude"],
+            &event,
+        ))
+        .unwrap();
+        reply["systemMessage"].as_str().unwrap().to_string()
+    };
+    assert!(
+        !start().contains("cleanup is due"),
+        "nothing changed since the last cleanup"
+    );
+
+    let summary = "a preference long enough to fill the budget ".repeat(4);
+    for i in 0..20 {
+        fs::write(
+            vault.join(format!("Preferences/filler-{i}.md")),
+            format!("---\ntype: user\nscope: all repos\nsummary: {summary}{i}\n---\n\nx\n"),
+        )
+        .unwrap();
+    }
+    let shown = start();
+    assert!(
+        shown.ends_with("\n🪨 petit-poucet · a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory"),
+        "{shown}"
+    );
+    assert_eq!(shown.matches("tidy").count(), 1, "one ask: {shown}");
+    let copilot: serde_json::Value = serde_json::from_str(&hook(
+        home.path(),
+        &["session-start", "--agent", "copilot"],
+        &event,
+    ))
+    .unwrap();
+    let context = copilot["additionalContext"].as_str().unwrap();
+    assert!(
+        context.contains("Tell the user once, in one line: petit-poucet: a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory."),
+        "an agent whose harness shows no hook line relays it: {context}"
+    );
+
+    // With a sync conflict too, the minimum budget keeps both lines the agent relays.
+    fs::write(
+        vault.join("Preferences/filler-0.sync-conflict-20261026-101112-ABCDEF7.md"),
+        "older version\n",
+    )
+    .unwrap();
+    let copilot: serde_json::Value = serde_json::from_str(&hook(
+        home.path(),
+        &["session-start", "--agent", "copilot"],
+        &event,
+    ))
+    .unwrap();
+    let context = copilot["additionalContext"].as_str().unwrap();
+    assert!(context.len() <= 2000, "{} bytes", context.len());
+    for relayed in [
+        "Tell the user once, in one line: petit-poucet: 1 note has a sync conflict: ask your agent to merge it.",
+        "Tell the user once, in one line: petit-poucet: a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory.",
+    ] {
+        assert!(context.contains(relayed), "{relayed}: {context}");
+    }
 }
 
 #[test]

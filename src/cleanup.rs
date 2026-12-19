@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use crate::config::{Config, Limits};
 use crate::note::Note;
 use crate::vault::{Vault, write_atomic};
-use crate::{git, lock, usage};
+use crate::{context, git, lock, usage};
 
 // In the vault (a dot-file the loader and Obsidian skip), synced and committed: a cleanup counts on every machine.
 pub const FILE: &str = ".last-cleanup";
@@ -48,14 +48,29 @@ pub fn changed_since(vault: &Vault, since: Option<SystemTime>) -> Vec<&Note> {
         .collect()
 }
 
-// Why a cleanup is due, when it is: many notes changed, a long time passed, or a sizeable vault was never cleaned.
-pub fn due(vault: &Vault, limits: &Limits, now: SystemTime) -> Option<String> {
+// Why a cleanup is due, when it is: this session's memory no longer fits its budget and changed since the last
+// cleanup (#124), many notes changed, a long time passed, or a sizeable vault was never cleaned.
+pub fn due(
+    vault: &Vault,
+    limits: &Limits,
+    project: Option<&str>,
+    now: SystemTime,
+) -> Option<String> {
     let max_notes = limits.cleanup_reminder_notes;
-    let reason = match last(&vault.root) {
+    let max_bytes = limits.session_start_max_bytes;
+    let last = last(&vault.root);
+    let changed = changed_since(vault, last).len();
+    let overflows = context::session_view(vault, project, &[], max_bytes)
+        .left_out
+        .is_some();
+    let reason = match last {
+        // Not after a cleanup that kept every note: only once memory changed again.
+        _ if overflows && changed > 0 => {
+            format!("this session's notes overflow its {max_bytes}-byte budget")
+        }
         None => (vault.notes.len() > max_notes)
             .then(|| format!("{} notes, never cleaned up", vault.notes.len()))?,
         Some(at) => {
-            let changed = changed_since(vault, Some(at)).len();
             let days = now.duration_since(at).unwrap_or(Duration::ZERO).as_secs() / 86_400;
             (changed > max_notes || days > limits.cleanup_reminder_days)
                 .then(|| format!("{changed} notes changed and {days} days since the last one"))?
@@ -95,37 +110,75 @@ mod tests {
         let day = Duration::from_secs(86_400);
         let small = vault_of(tmp.path(), 2);
         assert_eq!(
-            due(&small, &limits, SystemTime::now()),
+            due(&small, &limits, None, SystemTime::now()),
             None,
             "a small vault never cleaned"
         );
         let vault = vault_of(tmp.path(), 3);
         let now = SystemTime::now();
         assert_eq!(
-            due(&vault, &limits, now).as_deref(),
+            due(&vault, &limits, None, now).as_deref(),
             Some("a memory cleanup is due (3 notes, never cleaned up): ask to tidy your memory")
         );
 
         record(&config, now - 10 * day, "test").unwrap();
         assert_eq!(
-            due(&vault, &limits, now).as_deref(),
+            due(&vault, &limits, None, now).as_deref(),
             Some(
                 "a memory cleanup is due (3 notes changed and 10 days since the last one): ask to tidy your memory"
             ),
             "every note was written after that cleanup"
         );
         record(&config, now, "test").unwrap();
-        assert_eq!(due(&vault, &limits, now), None, "just cleaned up");
+        assert_eq!(due(&vault, &limits, None, now), None, "just cleaned up");
         assert_eq!(
-            due(&vault, &limits, now + 31 * day).as_deref(),
+            due(&vault, &limits, None, now + 31 * day).as_deref(),
             Some(
                 "a memory cleanup is due (0 notes changed and 31 days since the last one): ask to tidy your memory"
             )
         );
         assert_eq!(
-            due(&vault, &limits, now + 30 * day),
+            due(&vault, &limits, None, now + 30 * day),
             None,
             "30 days is not over 30"
+        );
+    }
+
+    #[test]
+    fn a_cleanup_is_due_once_the_session_overflows_its_budget_and_memory_changed_since_the_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = Config {
+            git_autocommit: false,
+            ..Config::new(tmp.path().to_path_buf())
+        };
+        let limits = Limits {
+            session_start_max_bytes: crate::config::MIN_SESSION_START_BYTES,
+            ..config.limits
+        };
+        let now = SystemTime::now();
+        record(&config, now, "test").unwrap();
+        let summary = "x".repeat(200);
+        for i in 0..30 {
+            fs::create_dir_all(tmp.path().join("Preferences")).unwrap();
+            fs::write(
+                tmp.path().join(format!("Preferences/n-{i}.md")),
+                format!("---\ntype: user\nscope: all repos\nsummary: {summary} {i}\n---\nx\n"),
+            )
+            .unwrap();
+        }
+        let vault = Vault::load(tmp.path()).unwrap();
+        assert_eq!(
+            due(&vault, &limits, None, now).as_deref(),
+            Some(
+                "a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory"
+            )
+        );
+
+        record(&config, SystemTime::now() + Duration::from_secs(60), "test").unwrap();
+        assert_eq!(
+            due(&vault, &limits, None, now),
+            None,
+            "kept every note at the last cleanup"
         );
     }
 

@@ -185,7 +185,12 @@ fn payload(agent: Agent, vault: &Vault, config: &Config, release: Option<&str>) 
         .and_then(|cwd| project::resolve(&vault.projects, cwd));
     let notices = hook::conflicts_notice(vault)
         .into_iter()
-        .chain(cleanup::due(vault, &config.limits, SystemTime::now()))
+        .chain(cleanup::due(
+            vault,
+            &config.limits,
+            project,
+            SystemTime::now(),
+        ))
         .chain(release.map(str::to_string))
         .collect();
     let (notices, _) = hook::route(agent, notices);

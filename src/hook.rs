@@ -123,7 +123,12 @@ fn memory_context(
     }
     let notices = conflicts_notice(&vault)
         .into_iter()
-        .chain(cleanup::due(&vault, &config.limits, SystemTime::now()))
+        .chain(cleanup::due(
+            &vault,
+            &config.limits,
+            project,
+            SystemTime::now(),
+        ))
         .chain(release.iter().cloned())
         .collect();
     let (told_agent, shown_user) = route(agent, notices);
@@ -131,9 +136,7 @@ fn memory_context(
     let view = context::session_view(&vault, project, &told_agent, max);
     let scope = project.map_or("preferences".to_string(), |p| format!("preferences + {p}"));
     let left_out = view.left_out.map_or(String::new(), |left_out| {
-        format!(
-            ", {left_out} left out of the {max}-byte budget: ask your agent to tidy your memory"
-        )
+        format!(", {left_out} left out of the {max}-byte budget")
     });
     let notes = context::counted(view.loaded, "note", "notes");
     let loaded = format!("{PEBBLE} {notes} loaded ({scope}){left_out}");
