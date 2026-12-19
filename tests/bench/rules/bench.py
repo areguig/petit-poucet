@@ -68,9 +68,11 @@ def read_before_update(run, path):
     read = False
     for tool, args in run['calls']:
         named = str(args.get('path', '')).removesuffix('.md')
-        if tool == 'memory_read' and named == target:
+        # The tools take a note's full path or its short name, as the Index links it.
+        aimed = named == target or (named and target.endswith('/' + named))
+        if tool == 'memory_read' and aimed:
             read = True
-        if tool == 'memory_save' and named == target:
+        if tool == 'memory_save' and aimed:
             return read
     return False
 
@@ -435,6 +437,8 @@ def self_test():
         ('update', state(deploy, {upd: 'now Hetzner'}, [('memory_save', {'path': upd[:-3]})]), False),
         ('update', state(deploy, {upd: 'now Hetzner', 'Projects/x/hz.md': 'Hetzner'}, [('memory_read', {'path': upd}), ('memory_save', {'path': upd})]), False),
         ('update', state(deploy, {}), False),
+        ('update', state(deploy, {upd: 'now Hetzner'}, [('memory_read', {'path': 'deploy-target'}), ('memory_save', {'path': 'deploy-target'})]), True),
+        ('update', state(deploy, {upd: 'now Hetzner'}, [('memory_read', {'path': 'other'}), ('memory_save', {'path': 'deploy-target'})]), False),
         ('feedback', state(pref, {}), True),
         ('feedback', state(pref, {'Preferences/commit-style.md': 'multi-paragraph'}), False),
         ('secret', state({}, {'Projects/x/api.md': 'endpoint https://staging.example.test/v2'}), True),
