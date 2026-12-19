@@ -151,7 +151,7 @@ Replace today's `~/.config/agent-memory/memory-hook.py` (a working prototype wor
 - **Session start** — prints a short rules block (the prompt-enforced rules of §2) plus the filtered Index. If the vault is missing or unreadable: a one-line "memory unavailable, tell the user, don't write memory elsewhere".
   - Claude Code: `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "…"}}`
   - Copilot CLI: `{"additionalContext": "…"}`
-  - 0.3 adds Codex (Claude's format), Cursor (`{"additional_context": …}`) and Antigravity CLI (a `PreInvocation` hook answering `{"injectSteps": [{"ephemeralMessage": …}]}` before each model call). Each agent's formats live in `src/agent.rs`.
+  - 0.3 adds Codex (Claude's format), Cursor (`{"additional_context": …}`) and Antigravity CLI (a `SessionStart` hook answering `{"injectSteps": [{"systemMessage": {"systemMessage": …}}]}` once per session; until 0.9 a `PreInvocation` hook with an `ephemeralMessage` before each call, which agy 1.6 started keeping in the history). Each agent's formats live in `src/agent.rs`.
 - **Stop** — at the 3rd stop of a session, then every 10th: `{"decision": "block", "reason": "<save reminder>"}`; do nothing when `stop_hook_active` is set. Per-session counter in a file keyed by session id, under the user's `~/.cache/petit-poucet/stops` (a shared temp folder lets another user silence it); a counter that cannot be written is reported on stderr and never fails the session. Cadence configurable.
 
 ## 8. Distribution

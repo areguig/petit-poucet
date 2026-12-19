@@ -8,8 +8,8 @@ use crate::{edit, hook_command};
 const SERVER: &str = "petit-poucet";
 const AGENT: &str = "antigravity";
 // Antigravity CLI event names, with the `petit-poucet hook` event each one runs.
-// PreInvocation runs before every model call: its message reaches each call once and never piles up.
-const EVENTS: [(&str, &str); 2] = [("PreInvocation", "session-start"), ("Stop", "stop")];
+// SessionStart runs once, before the first model call; what it injects stays in the conversation (since 1.6, PreInvocation's did too, piling up).
+const EVENTS: [(&str, &str); 2] = [("SessionStart", "session-start"), ("Stop", "stop")];
 
 // The global customization root, shared by every Antigravity product.
 pub fn dir(home: &Path) -> PathBuf {
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(
             hooks["petit-poucet"],
             json!({
-                "PreInvocation": [{"type": "command", "command": hook_command::shell(Path::new("/opt/pp/petit-poucet"), "session-start", "antigravity"), "timeout": 30}],
+                "SessionStart": [{"type": "command", "command": hook_command::shell(Path::new("/opt/pp/petit-poucet"), "session-start", "antigravity"), "timeout": 30}],
                 "Stop": [{"type": "command", "command": hook_command::shell(Path::new("/opt/pp/petit-poucet"), "stop", "antigravity"), "timeout": 30}],
             })
         );
@@ -163,6 +163,26 @@ mod tests {
             1,
             "replaced, not added"
         );
+    }
+
+    #[test]
+    fn setup_replaces_the_pre_invocation_hook_of_earlier_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let exe = Path::new("/opt/pp/petit-poucet");
+        let command = hook_command::shell(exe, "session-start", AGENT);
+        fs::write(
+            dir.join("hooks.json"),
+            json!({"petit-poucet": {"PreInvocation": [{"type": "command", "command": command, "timeout": 30}]}})
+                .to_string(),
+        )
+        .unwrap();
+        assert!(!check(dir).unwrap().1);
+
+        setup(dir, exe).unwrap();
+        let ours = &read(dir, "hooks.json")["petit-poucet"];
+        assert!(ours.get("PreInvocation").is_none(), "{ours}");
+        assert!(ours["SessionStart"].is_array());
     }
 
     #[test]
@@ -187,7 +207,7 @@ mod tests {
         assert_eq!(
             check(dir).unwrap(),
             (
-                "missing the MCP server, the PreInvocation hook, the Stop hook: run `petit-poucet setup --agent antigravity`".to_string(),
+                "missing the MCP server, the SessionStart hook, the Stop hook: run `petit-poucet setup --agent antigravity`".to_string(),
                 false
             )
         );
