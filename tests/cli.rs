@@ -663,7 +663,7 @@ fn session_start_without_a_vault_offers_to_create_one() {
 }
 
 #[test]
-fn stop_reminder_does_not_require_a_fixed_reply() {
+fn stop_reminder_asks_for_no_fixed_reply_and_a_short_one_when_nothing_is_saved() {
     for agent in [
         "claude",
         "codex",
@@ -685,6 +685,11 @@ fn stop_reminder_does_not_require_a_fixed_reply() {
             .or_else(|| reply["followup_message"].as_str())
             .unwrap();
         assert!(!reason.contains("reply only"), "{agent}: {reason}");
+        // The harness needs a reply; it shouldn't bury the answer above it under a justification (#210).
+        assert!(
+            reason.contains("If nothing needs saving, say so in a few words: don't explain why or restate where things stand."),
+            "{agent}: {reason}"
+        );
     }
 }
 
