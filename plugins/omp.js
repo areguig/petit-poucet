@@ -15,6 +15,32 @@ function hook(event, input) {
   }
 }
 
+// The memory tool a transcript block runs: called directly, or through an `xd://` path with write or read.
+const MEMORY_TOOL = /^(?:xd:\/\/)?mcp__petit_poucet_+memory_(\w+)$/;
+const CHANGES = ["save", "delete", "move"];
+
+function memoryTool(block) {
+  if (block.type !== "toolCall") return undefined;
+  const name = typeof block.args?.path === "string" && block.args.path.startsWith("xd://") ? block.args.path : block.toolName;
+  return MEMORY_TOOL.exec(name)?.[1];
+}
+
+function resultLine(result) {
+  const text = Array.isArray(result?.content) ? result.content.find((part) => part.type === "text")?.text : undefined;
+  return typeof text === "string" ? text.split("\n")[0] : undefined;
+}
+
+// Memory work stays out of the way of the agent's answer: lookups are hidden, a change is one row.
+// The session, exports and model context keep every call in full.
+function presentMemoryWork(block) {
+  const tool = memoryTool(block);
+  if (!tool) return undefined;
+  // Reading an xd:// path only shows the tool's usage.
+  if (block.toolName === "read" || !CHANGES.includes(tool)) return "hidden";
+  const line = block.isPartial ? undefined : resultLine(block.result);
+  return { compact: { label: `memory: ${line ?? `memory_${tool}`}` } };
+}
+
 // Joined to the first user message rather than sent as a message of its own: some providers refuse two user turns in a row.
 function withMemory(message, memory) {
   const content = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
@@ -23,6 +49,9 @@ function withMemory(message, memory) {
 
 export default function (pi) {
   let memory;
+
+  // Drawn only with omp's extensionRenderers.transcriptPresenters setting, which `petit-poucet setup` turns on.
+  pi.registerTranscriptPresenter?.(presentMemoryWork);
 
   pi.on("session_start", async (_event, ctx) => {
     memory = hook("session-start", { cwd: ctx.cwd }).context;

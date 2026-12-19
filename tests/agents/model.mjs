@@ -29,7 +29,19 @@ if (read) callOnce("petit-poucet-read", read, () => probeName && process.env.REA
 // With SAVE_TOOL set, the first request naming petit-poucet-save gets one call to that tool, with SAVE_ARGS.
 const save = process.env.SAVE_TOOL;
 if (save) callOnce("petit-poucet-save", save, () => process.env.SAVE_ARGS);
-mock.on({ predicate: () => true }, { content: "ok" });
+// With CHECK_SEARCH_TOOL set, the stop reminder gets a search with CHECK_SEARCH_ARGS, then a save with SAVE_ARGS, then
+// CHECK_DONE, as a model doing its memory check would; the other turns are answered with ANSWER.
+const checkSearch = process.env.CHECK_SEARCH_TOOL;
+if (checkSearch) {
+  const reminded = (req) => JSON.stringify(req.messages.filter((m) => m.role === "user").at(-1)?.content ?? "").includes("Memory check");
+  const steps = [
+    { toolCalls: [{ name: checkSearch, arguments: process.env.CHECK_SEARCH_ARGS }] },
+    { toolCalls: [{ name: save, arguments: process.env.SAVE_ARGS }] },
+  ];
+  mock.on({ predicate: (req) => reminded(req) && req.tools?.length > 0 && steps.length > 0 }, () => steps.shift());
+  mock.on({ predicate: reminded }, { content: process.env.CHECK_DONE });
+}
+mock.on({ predicate: () => true }, { content: process.env.ANSWER ?? "ok" });
 await mock.start();
 
 const recorder = createServer(async (req, res) => {
