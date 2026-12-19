@@ -13,7 +13,8 @@ if [ -z "$windows" ]; then
   has "$out" '^Claude Code: removed its old petit-poucet plugin'
   if claude plugin list 2>&1 | grep -q 'petit-poucet@'; then fail "the old plugin is still installed"; fi
 fi
-has "$(claude mcp list 2>&1)" '^petit-poucet: .*petit-poucet.* serve .*Connected'
+# Listed, not health-checked: since 2.1.353 an untrusted folder shows "Not checked"; the sessions below prove it connects.
+has "$(claude mcp list 2>&1)" '^petit-poucet: .*petit-poucet.* serve '
 has "$("$pp" setup --check)" '^Claude Code skills: installed'
 doctor
 oversize_memory claude
