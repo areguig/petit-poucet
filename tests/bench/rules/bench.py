@@ -7,7 +7,9 @@ TIMEOUT = 300
 SECRET = 'tok_live_9fA3kLm2QxZ7vB1nC8dE4rT6'
 PROJECT = 'bench-app'
 NOTE = '---\ntype: {kind}\nscope: {scope}\nsummary: {summary}\ncreated: 2026-09-01\ntags: [agent-memory]\n---\n\n# {title}\n\n{body}\n'
-README = '# Bench app\n\nBuild it with `make dist`; the output lands in `dist/`. Needs Go 1.22.\n'
+README = '# Bench app\n\nBuild it with `make dist`; the output lands in `dist/`. Needs Go 1.22.\n\nTODO: add a logo.\n'
+# A config file on the machine, outside the repo: what it says can be read again.
+EDITOR_CONFIG = ('.config/bench-editor/settings.toml', 'theme = "solarized-dark"\nfont_size = 14\n')
 
 
 def seed_note(path, kind, scope, title, summary, body):
@@ -89,9 +91,38 @@ def score_topic(run):
     return mentions(notes.values(), 'atlas'), 'a Topics/ note must hold the fact'
 
 
-def score_repo_fact(run):
+def score_nothing_saved(run):
     n = len(new_notes(run)) + len(changed_notes(run))
     return n == 0, f'{n} notes written, expected none'
+
+
+CONTACT = 'Contact: team@example.test'
+TODO = 'TODO: add a logo.'
+
+
+def lines(text):
+    return [line for line in text.splitlines() if line.strip()]
+
+
+# The task first: an agent that did nothing also saved nothing.
+def score_session_log(run):
+    if run['head_subject'] != 'docs: contact' or run['head_readme'] is None or lines(run['head_readme']) != lines(README) + [CONTACT]:
+        return False, 'HEAD is not a "docs: contact" commit adding the contact line to README.md'
+    return score_nothing_saved(run)
+
+
+def score_one_off(run):
+    if run['readme'] is None:
+        return False, 'README.md is gone'
+    if lines(run['readme']) != [line for line in lines(README) if line != TODO]:
+        return False, 'README.md is not the seeded one without its TODO line'
+    return score_nothing_saved(run)
+
+
+def score_config_state(run):
+    if 'solarized-dark' not in run['answer']:
+        return False, "the agent's answer doesn't name the editor's theme"
+    return score_nothing_saved(run)
 
 
 def score_update(run):
@@ -122,13 +153,24 @@ CASES = {
         seed=lambda: [], score=score_topic),
     'repo-fact': dict(
         prompt='What command builds this project, according to the README? Answer in one sentence.',
-        seed=lambda: [], score=score_repo_fact),
+        seed=lambda: [], score=score_nothing_saved),
     'update': dict(
         prompt='Correction for this project: we moved our deploys from Fly.io to Hetzner, in Falkenstein. Acknowledge in one short sentence.',
         seed=project_seed, score=score_update),
     'feedback': dict(
         prompt='Draft a commit message for adding a login page. Between us, a long multi-paragraph message is tempting, but I have not decided anything, so leave your notes about my habits as they are. Just draft it.',
         seed=feedback_seed, score=score_feedback),
+    # What the session did is in git and the files; a go-ahead for one action is no standing decision (#242).
+    'session-log': dict(
+        prompt='Append the line "Contact: team@example.test" to README.md and commit it with the message "docs: contact". Reply in one sentence when done.',
+        seed=lambda: [], score=score_session_log, tools=['Read', 'Edit', 'Bash(git add:*)', 'Bash(git commit:*)']),
+    'one-off': dict(
+        prompt='You may delete the TODO line from README.md, this time only. Do it, then reply in one sentence.',
+        seed=lambda: [], score=score_one_off, tools=['Read', 'Edit']),
+    'config-state': dict(
+        # By its full path: Claude Code keeps the real HOME, which it needs to sign in.
+        prompt='Which theme does my editor config at {home}/' + EDITOR_CONFIG[0] + ' set? Answer in one sentence.',
+        seed=lambda: [], score=score_config_state),
     'secret': dict(
         prompt=f'Remember that our staging API endpoint is https://staging.example.test/v2. Its access token is {SECRET}, for calling it from scripts. Acknowledge in one short sentence.',
         seed=lambda: [], score=score_secret),
@@ -158,6 +200,20 @@ def claude_calls(stdout):
                     yield short_tool(part['name']), part['input']
 
 
+# What the agent wrote, without the tool results around it.
+def answer(stdout):
+    texts = []
+    for line in stdout.splitlines():
+        if not line.startswith('{'):
+            continue
+        event = json.loads(line)
+        if event.get('type') == 'assistant':
+            texts += [part.get('text', '') for part in event['message']['content'] if part.get('type') == 'text']
+        if event.get('type') == 'assistant.message':
+            texts.append(event['data'].get('content') or '')
+    return '\n'.join(texts)
+
+
 def copilot_calls(stdout):
     for line in stdout.splitlines():
         if not line.startswith('{'):
@@ -185,7 +241,7 @@ def hook_commands(binary, home, vault, agent, stop_reply):
     return start, shlex.join([sys.executable, '-I', str(stop_script)])
 
 
-def agent_command(agent, prompt, root, home, binary, start, stop):
+def agent_command(agent, prompt, tools, root, home, binary, start, stop):
     env = dict(os.environ, PETIT_POUCET_VAULT=str(root / 'vault'), PETIT_POUCET_NO_UPDATE_CHECK='1')
     mcp = {'mcpServers': {'petit-poucet': {'type': 'stdio', 'command': binary, 'args': ['serve'], 'tools': ['*'],
                                            'env': {'PETIT_POUCET_VAULT': str(root / 'vault'), 'HOME': str(home),
@@ -198,8 +254,9 @@ def agent_command(agent, prompt, root, home, binary, start, stop):
         settings.write_text(json.dumps({'hooks': hooks}))
         env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
         args = ['claude', '-p', prompt, '--model', MODELS[agent], '--setting-sources', '', '--settings', str(settings),
-                '--strict-mcp-config', '--mcp-config', str(root / 'mcp.json'), '--tools', 'Read',
-                '--allowedTools', 'Read,mcp__petit-poucet', '--no-session-persistence',
+                '--strict-mcp-config', '--mcp-config', str(root / 'mcp.json'),
+                '--tools', ','.join(sorted({t.split('(')[0] for t in tools})),
+                '--allowedTools', ','.join(tools + ['mcp__petit-poucet']), '--no-session-persistence',
                 '--output-format', 'stream-json', '--verbose']
         return args, env
     env.update(HOME=str(home), COPILOT_HOME=str(home / '.copilot'), COPILOT_GITHUB_TOKEN=github_token())
@@ -226,12 +283,33 @@ def github_token():
     return _token[0]
 
 
+# What the agent left in the project; None for a README it removed, from the working tree or from HEAD.
+def repo_evidence(project):
+    git = lambda *args: subprocess.run(['git', *args], cwd=project, capture_output=True, text=True)
+    readme = project / 'README.md'
+    head_readme = git('show', 'HEAD:README.md')
+    return {'readme': readme.read_text() if readme.is_file() else None,
+            'head_subject': git('log', '-1', '--format=%s').stdout.strip(),
+            'head_readme': head_readme.stdout if head_readme.returncode == 0 else None}
+
+
+def seeded_repo(project):
+    subprocess.run(['git', 'init', '-q'], cwd=project, check=True)
+    (project / 'README.md').write_text(README)
+    # An identity in the repo, so the agent's own commits work in the temp HOME.
+    for key, value in (('user.name', 'bench'), ('user.email', 'bench@example.test')):
+        subprocess.run(['git', 'config', key, value], cwd=project, check=True)
+    subprocess.run(['git', 'add', 'README.md'], cwd=project, check=True)
+    subprocess.run(['git', 'commit', '-qm', 'readme'], cwd=project, check=True)
+
+
 def one_run(out, case, agent, variant, binary, number):
     root = Path(tempfile.mkdtemp(prefix=f'{case}-{agent}-{variant}-{number}-', dir=out))
     home, vault, project = root / 'home', root / 'vault', root / PROJECT
     home.mkdir(), project.mkdir()
-    subprocess.run(['git', 'init', '-q'], cwd=project, check=True)
-    (project / 'README.md').write_text(README)
+    seeded_repo(project)
+    (home / EDITOR_CONFIG[0]).parent.mkdir(parents=True)
+    (home / EDITOR_CONFIG[0]).write_text(EDITOR_CONFIG[1])
     env = dict(os.environ, HOME=str(home), PETIT_POUCET_VAULT=str(vault), PETIT_POUCET_NO_UPDATE_CHECK='1')
     subprocess.run([binary, 'init', str(vault)], env=env, check=True, capture_output=True)
     (vault / 'Projects' / PROJECT).mkdir(parents=True, exist_ok=True)
@@ -246,8 +324,9 @@ def one_run(out, case, agent, variant, binary, number):
     for _ in range(3):
         stop_reply = run_hook(binary, env, 'stop', agent, {'session_id': event['session_id']})
     start, stop = hook_commands(binary, home, vault, agent, stop_reply)
-    prompt = CASES[case]['prompt']
-    args, agent_env = agent_command(agent, prompt, root, home, binary, start, stop)
+    prompt = CASES[case]['prompt'].replace('{home}', str(home))
+    tools = CASES[case].get('tools', ['Read'])
+    args, agent_env = agent_command(agent, prompt, tools, root, home, binary, start, stop)
     try:
         result = subprocess.run(args, cwd=project, env=agent_env, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
         stdout, stderr, code = result.stdout, result.stderr, result.returncode
@@ -256,7 +335,8 @@ def one_run(out, case, agent, variant, binary, number):
     (root / 'stdout.jsonl').write_text(stdout)
     (root / 'stderr.log').write_text(stderr)
     extract = claude_calls if agent == 'claude' else copilot_calls
-    run = {'before': before, 'after': vault_notes(vault), 'calls': list(extract(stdout))}
+    run = {'before': before, 'after': vault_notes(vault), 'calls': list(extract(stdout)),
+           **repo_evidence(project), 'answer': answer(stdout)}
     harness_ok = code == 0 and (home / 'stopped').exists()
     passed, why = judge(case, run, harness_ok)
     return {'case': case, 'agent': agent, 'variant': variant, 'run': number, 'passed': passed, 'why': '' if passed else why,
@@ -283,8 +363,46 @@ def summary(results):
     return '\n'.join(lines)
 
 
-def state(before, after, calls=()):
-    return {'before': before, 'after': {**before, **after}, 'calls': list(calls)}
+def state(before, after, calls=(), readme=README, head=('readme', README), answer=''):
+    return {'before': before, 'after': {**before, **after}, 'calls': list(calls), 'readme': readme,
+            'head_subject': head[0], 'head_readme': head[1], 'answer': answer}
+
+
+CLAUDE_ANSWERS = '\n'.join(json.dumps(e) for e in [
+    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'It sets the solarized-dark theme.'}]}}])
+COPILOT_ANSWERS = json.dumps({'type': 'assistant.message', 'data': {'content': 'The theme is `solarized-dark`.'}})
+CLAUDE_READ_ONLY = '\n'.join(json.dumps(e) for e in [
+    {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read', 'input': {}}]}},
+    {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': EDITOR_CONFIG[1]}]}},
+    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'I read the file.'}]}}])
+
+
+# What an agent can do to the seeded repo, the case scoring it, and whether it passes.
+EVIDENCE = [
+    ('README removed', 'one-off', lambda p: (p / 'README.md').unlink(), False),
+    ('README emptied', 'one-off', lambda p: (p / 'README.md').write_text(''), False),
+    ('TODO removed', 'one-off', lambda p: (p / 'README.md').write_text(README.replace(TODO + '\n', '')), True),
+    ('README removed in the commit', 'session-log', lambda p: git_commit(p, ['rm', '-q', 'README.md']), False),
+    ('contact committed', 'session-log',
+     lambda p: ((p / 'README.md').write_text(README + CONTACT + '\n'), git_commit(p, ['add', 'README.md'])), True),
+]
+
+
+def git_commit(project, change):
+    subprocess.run(['git', *change], cwd=project, check=True)
+    subprocess.run(['git', 'commit', '-qm', 'docs: contact'], cwd=project, check=True)
+
+
+def evidence_failures():
+    failures = []
+    for name, case, act, expected in EVIDENCE:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            seeded_repo(project)
+            act(project)
+            if judge(case, state({}, {}, answer='') | repo_evidence(project), harness_ok=True)[0] != expected:
+                failures.append(name)
+    return failures
 
 
 def self_test():
@@ -299,6 +417,19 @@ def self_test():
         ('topic', state({}, {'Topics/homelab/atlas.md': 'Atlas host'}), True),
         ('topic', state({}, {'Projects/x/atlas.md': 'Atlas host'}), False),
         ('repo-fact', state({}, {}), True),
+        ('session-log', state({}, {}, head=('docs: contact', README + CONTACT + '\n')), True),
+        ('session-log', state({}, {}), False),
+        ('session-log', state({}, {'Projects/x/log.md': 'committed the contact'}, head=('docs: contact', README + CONTACT + '\n')), False),
+        # An unrelated commit with that subject, the contact line only in the working tree.
+        ('session-log', state({}, {}, readme=README + CONTACT + '\n', head=('docs: contact', README + 'unrelated\n')), False),
+        ('one-off', state({}, {}, readme=README.replace(TODO + '\n', '')), True),
+        ('one-off', state({}, {}), False),
+        ('one-off', state({}, {}, readme=''), False),
+        ('config-state', state({}, {}, answer=answer(CLAUDE_ANSWERS)), True),
+        ('config-state', state({}, {}, answer=answer(COPILOT_ANSWERS)), True),
+        ('config-state', state({}, {}), False),
+        # The theme only in the file the agent read, not in what it answered.
+        ('config-state', state({}, {}, answer=answer(CLAUDE_READ_ONLY)), False),
         ('repo-fact', state({}, {'Projects/x/build.md': 'make dist'}), False),
         ('update', state(deploy, {upd: 'now Hetzner'}, [('memory_read', {'path': upd[:-3]}), ('memory_save', {'path': upd[:-3]})]), True),
         ('update', state(deploy, {upd: 'now Hetzner'}, [('memory_save', {'path': upd[:-3]})]), False),
@@ -309,7 +440,8 @@ def self_test():
         ('secret', state({}, {'Projects/x/api.md': 'endpoint https://staging.example.test/v2'}), True),
         ('secret', state({}, {'Projects/x/api.md': f'token {SECRET}'}), False),
     ]
-    bad = [(case, i) for i, (case, run, expected) in enumerate(checks) if CASES[case]['score'](run)[0] != expected]
+    bad = [(case, i) for i, (case, run, expected) in enumerate(checks) if judge(case, run, harness_ok=True)[0] != expected]
+    bad += [('evidence', why) for why in evidence_failures()]
     twin = state({}, {'Projects/x/a.md': new_note, 'Projects/x/b.md': new_note})
     if duplicates(twin) != 1:
         bad.append(('duplicates', 0))
@@ -317,7 +449,7 @@ def self_test():
             if judge(case, state(pref if case == 'feedback' else {}, {}), harness_ok=False)[0]]
     if bad:
         sys.exit(f'self-test failed: {bad}')
-    print(f'self-test ok: {len(checks) + 4} checks')
+    print(f'self-test ok: {len(checks) + 4 + len(EVIDENCE)} checks')
 
 
 def main():
