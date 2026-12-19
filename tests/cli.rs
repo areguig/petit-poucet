@@ -693,6 +693,45 @@ fn stop_reminder_asks_for_no_fixed_reply_and_a_short_one_when_nothing_is_saved()
     }
 }
 
+// `claude -p` and Agent SDK clients (an ACP front end) have nobody to read the reminder; missing or unknown, it stays (#245).
+#[test]
+fn claude_reminds_only_in_sessions_a_person_started() {
+    let home = TempDir::new().unwrap();
+    let transcript = |name: &str, entrypoint: Option<&str>| {
+        let path = home.path().join(format!("{name}.jsonl"));
+        let entry = entrypoint.map_or(
+            serde_json::json!({"type": "user"}),
+            |e| serde_json::json!({"type": "user", "entrypoint": e}),
+        );
+        std::fs::write(&path, format!("{{\"type\":\"summary\"}}\n{entry}\n")).unwrap();
+        path
+    };
+    let reminded = |name: &str, transcript: Option<std::path::PathBuf>| {
+        let event =
+            serde_json::json!({"session_id": format!("{name}-245"), "transcript_path": transcript})
+                .to_string();
+        (0..3)
+            .map(|_| hook(home.path(), &["stop", "--agent", "claude"], &event))
+            .any(|reply| !reply.is_empty())
+    };
+    assert!(!reminded(
+        "print",
+        Some(transcript("print", Some("sdk-cli")))
+    ));
+    assert!(!reminded("sdk", Some(transcript("sdk", Some("sdk-ts")))));
+    assert!(reminded(
+        "terminal",
+        Some(transcript("terminal", Some("cli")))
+    ));
+    assert!(reminded(
+        "ide",
+        Some(transcript("ide", Some("claude-vscode")))
+    ));
+    assert!(reminded("unmarked", Some(transcript("unmarked", None))));
+    assert!(reminded("missing", Some(home.path().join("missing.jsonl"))));
+    assert!(reminded("none", None));
+}
+
 #[test]
 fn stop_reminds_at_the_third_stop_then_every_tenth() {
     let home = TempDir::new().unwrap();

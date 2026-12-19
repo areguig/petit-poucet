@@ -67,6 +67,10 @@ export default function (pi) {
   });
 
   pi.on("session_stop", async (event, ctx) => {
+    // Without memory_save enabled (no MCP server loaded, or the tool turned off) the reminder asks for what the agent
+    // can't do, and sends it to the vault's files instead (#245).
+    const tools = pi.getActiveTools?.();
+    if (tools && !tools.includes("mcp__petit_poucet_memory_save")) return;
     const { reason } = hook("stop", { session_id: event.session_id, cwd: ctx.cwd, stop_hook_active: event.stop_hook_active });
     if (reason) return { decision: "block", reason };
   });

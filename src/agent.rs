@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
-use crate::{antigravity, omp, opencode};
+use crate::{antigravity, claude, omp, opencode};
 
 // Where the agents keep their files. The environment is read here only, so a test names every folder itself.
 pub struct Dirs {
@@ -135,6 +135,14 @@ impl Agent {
             _ => ["stop_hook_active", "stopHookActive"]
                 .iter()
                 .any(|key| event[*key] == json!(true)),
+        }
+    }
+
+    // Nobody reads the reminder there: it only adds a turn the client shows or speaks as the agent's.
+    pub fn unattended(self, event: &Value) -> bool {
+        match self {
+            Agent::Claude => claude::started_by_sdk(event),
+            _ => false,
         }
     }
 
