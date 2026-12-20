@@ -1,6 +1,8 @@
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{edit, hooks_json};
 
@@ -88,6 +90,26 @@ pub fn uninstall(home: &Path) -> Result<String, String> {
         true => "removed (MCP server and hooks)".to_string(),
         false => "nothing to remove".to_string(),
     })
+}
+
+// `claude -p` and Agent SDK clients mark their sessions `sdk-…`; the terminal and the IDEs don't. The transcript is
+// this session's own: the CLAUDE_CODE_ENTRYPOINT variable can be inherited from a parent session (#245).
+// A resumed conversation goes on in the same transcript, so its last mark is the current run's.
+pub fn started_by_sdk(event: &Value) -> bool {
+    let Some(file) = event["transcript_path"]
+        .as_str()
+        .and_then(|path| File::open(path).ok())
+    else {
+        return false;
+    };
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter(|line| line.contains("\"entrypoint\""))
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+        .filter_map(|entry| entry["entrypoint"].as_str().map(str::to_string))
+        .last()
+        .is_some_and(|e| e.starts_with("sdk-"))
 }
 
 #[cfg(test)]

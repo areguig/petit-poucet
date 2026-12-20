@@ -1,21 +1,71 @@
+use std::fs::File;
+use std::io::{self, Read, Seek};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+// A git that waits (a hook, a signing prompt) would hold the vault lock for every agent (#231).
+pub const TIME_LIMIT: Duration = Duration::from_secs(15);
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let failed = |e: io::Error| format!("git {}: {e}", args.join(" "));
+    // Files, not pipes: a process a hook leaves running keeps a pipe open long after git exits.
+    let (mut stdout, mut stderr) = (
+        tempfile::tempfile().map_err(failed)?,
+        tempfile::tempfile().map_err(failed)?,
+    );
+    let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone().map_err(failed)?)
+        .stderr(stderr.try_clone().map_err(failed)?)
+        .spawn()
         .map_err(|e| format!("cannot run git: {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        Err(format!(
+    let status = wait_at_most(&mut child, TIME_LIMIT).map_err(failed)?.ok_or_else(|| {
+        format!(
+            "git {}: stopped after {} s without finishing; if it left .git/index.lock, remove that file once no git is running",
+            args.join(" "),
+            TIME_LIMIT.as_secs()
+        )
+    })?;
+    match status.success() {
+        true => written(&mut stdout).map_err(failed),
+        false => Err(format!(
             "git {}: {}",
             args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
+            written(&mut stderr).map_err(failed)?.trim()
+        )),
+    }
+}
+
+// What the file holds now: a process a hook left running may still be writing to it.
+fn written(file: &mut File) -> io::Result<String> {
+    let length = file.metadata()?.len();
+    let mut bytes = Vec::new();
+    file.rewind()?;
+    file.take(length).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+// None once it was stopped at the limit.
+fn wait_at_most(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + limit;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(50));
     }
 }
 
@@ -54,15 +104,32 @@ pub fn commit(dir: &Path, paths: &[&str], message: &str) -> Result<(), String> {
         return Ok(());
     }
     let changed = on_disk_or_listed(dir, &known, &staged);
-    git(
+    let before = head(dir);
+    let committed = git(
         dir,
         &[
             &["commit", "--quiet", "-m", message, "--"][..],
             &changed[..],
         ]
         .concat(),
-    )
-    .map(drop)
+    );
+    // git runs post-commit once the commit is made: stopped or failing there, it reports a commit that HEAD holds.
+    match committed {
+        Err(_)
+            if head(dir)
+                .is_some_and(|after| Some(&after) != before.as_ref() && after.1 == message) =>
+        {
+            Ok(())
+        }
+        committed => committed.map(drop),
+    }
+}
+
+// HEAD's commit id and message; none before the first commit.
+fn head(dir: &Path) -> Option<(String, String)> {
+    let out = git(dir, &["log", "-1", "--format=%H%x00%B"]).ok()?;
+    let (id, message) = out.split_once('\0')?;
+    Some((id.to_string(), message.trim_end().to_string()))
 }
 
 // git refuses a pathspec matching nothing, as a removed file it never committed.

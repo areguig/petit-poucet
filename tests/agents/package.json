@@ -3,6 +3,8 @@
   "type": "module",
   "description": "The mock model the agent tests run real sessions against.",
   "dependencies": {
-    "@copilotkit/aimock": "1.43.0"
+    "@copilotkit/aimock": "1.43.0",
+    "@lydell/node-pty": "1.2.0-beta.19",
+    "@xterm/headless": "6.0.0"
   }
 }

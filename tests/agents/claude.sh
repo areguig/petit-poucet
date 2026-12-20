@@ -13,7 +13,8 @@ if [ -z "$windows" ]; then
   has "$out" '^Claude Code: removed its old petit-poucet plugin'
   if claude plugin list 2>&1 | grep -q 'petit-poucet@'; then fail "the old plugin is still installed"; fi
 fi
-has "$(claude mcp list 2>&1)" '^petit-poucet: .*petit-poucet.* serve .*Connected'
+# Listed, not health-checked: since 2.1.353 an untrusted folder shows "Not checked"; the sessions below prove it connects.
+has "$(claude mcp list 2>&1)" '^petit-poucet: .*petit-poucet.* serve '
 has "$("$pp" setup --check)" '^Claude Code skills: installed'
 doctor
 oversize_memory claude
@@ -25,11 +26,13 @@ start_model
 cd "$(mktemp -d)"
 resume=
 for turn in one two three; do
-  ANTHROPIC_BASE_URL="$model_url" ANTHROPIC_API_KEY=dummy claude -p $resume "$turn" </dev/null >/dev/null
+  # Tool search on, as for users on Anthropic's API: the tools every session uses must still come with their schemas.
+  ENABLE_TOOL_SEARCH=true ANTHROPIC_BASE_URL="$model_url" ANTHROPIC_API_KEY=dummy claude -p $resume "$turn" </dev/null >/dev/null
   resume=--continue
 done
 cd "$repo"
-check_calls mcp__petit-poucet__memory_search
+# `claude -p` marks its sessions sdk-cli: nobody reads a reminder there (#245).
+check_calls mcp__petit-poucet__memory_search --no-reminder --loaded=mcp__petit-poucet__memory_read,mcp__petit-poucet__memory_save,mcp__petit-poucet__memory_search
 check_update
 
 big_vault

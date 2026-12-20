@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
-use crate::{antigravity, omp, opencode};
+use crate::{antigravity, claude, omp, opencode};
 
 // Where the agents keep their files. The environment is read here only, so a test names every folder itself.
 pub struct Dirs {
@@ -138,6 +138,14 @@ impl Agent {
         }
     }
 
+    // Nobody reads the reminder there: it only adds a turn the client shows or speaks as the agent's.
+    pub fn unattended(self, event: &Value) -> bool {
+        match self {
+            Agent::Claude => claude::started_by_sdk(event),
+            _ => false,
+        }
+    }
+
     // Codex keeps a resumed session's memory in its history but runs the hook again: answering would repeat it.
     // Hermes runs it before every model call, and keeps what the first turn's call received.
     pub fn holds_memory_already(self, event: &Value) -> bool {
@@ -161,8 +169,10 @@ impl Agent {
             }),
             Agent::Copilot => json!({"additionalContext": context}),
             Agent::Cursor => json!({"additional_context": context}),
-            // Sent before every model call; an ephemeral message is never kept in the history.
-            Agent::Antigravity => json!({"injectSteps": [{"ephemeralMessage": context}]}),
+            // Sent once per session; the step stays in the conversation for the later calls.
+            Agent::Antigravity => {
+                json!({"injectSteps": [{"systemMessage": {"systemMessage": context}}]})
+            }
             // Read by petit-poucet's own plugin, which adds it to every model call.
             Agent::Opencode | Agent::Omp => json!({"context": context}),
             // Added to the user's message.

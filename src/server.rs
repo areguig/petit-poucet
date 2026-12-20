@@ -4,7 +4,9 @@ use std::time::SystemTime;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, RequestMetaObject, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    Implementation, MetaObject, RequestMetaObject, ServerCapabilities, ServerConfig,
+};
 use rmcp::{Peer, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -23,6 +25,14 @@ use crate::{change, cleanup, context, index, lock, search, usage};
 const INSTRUCTIONS: &str = "petit-poucet holds the user's memory: rules, decisions and verified facts. \
 If your context has no \"Agent memory (petit-poucet)\" block, call memory_index with your working directory \
 as project_dir before starting a task, and follow the rules it returns.";
+
+// Claude Code defers tool schemas and agents then guess the arguments (#258): the tools every session uses load up front.
+fn always_load() -> MetaObject {
+    MetaObject(serde_json::Map::from_iter([(
+        "anthropic/alwaysLoad".to_string(),
+        true.into(),
+    )]))
+}
 
 pub struct Server {
     config: Config,
@@ -170,7 +180,10 @@ impl Server {
         )
     }
 
-    #[tool(description = "Read one note, or a sync conflict copy of one.")]
+    #[tool(
+        description = "Read one note, or a sync conflict copy of one.",
+        meta = always_load()
+    )]
     fn memory_read(&self, Parameters(req): Parameters<ReadRequest>) -> Result<String, String> {
         let vault = self.vault()?;
         if let Some(conflict) = vault.conflict(&req.path) {
@@ -217,7 +230,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Create or update one short fact: needs type, title, summary, fact, source and how_to_apply. Search first; read a note before updating it; updating a `feedback` note needs the user's confirmation."
+        description = "Create or update one short fact: needs type, title, summary, fact, source and how_to_apply. Search first; read a note before updating it; updating a `feedback` note needs the user's confirmation.",
+        meta = always_load()
     )]
     fn memory_save(
         &self,
@@ -263,8 +277,10 @@ impl Server {
         for file in &rewritten {
             self.reads.refresh(&self.config.vault, file);
         }
-        usage::relocate(&self.config.vault, &path, None)?;
-        Ok(reply)
+        Ok(with_relocated_usage(
+            reply,
+            usage::relocate(&self.config.vault, &path, None),
+        ))
     }
 
     #[tool(description = "Rename a note or move it to another scope, rewriting every link to it.")]
@@ -283,12 +299,15 @@ impl Server {
         for file in &rewritten {
             self.reads.refresh(&self.config.vault, file);
         }
-        usage::relocate(&self.config.vault, &path, Some(&new_path))?;
-        Ok(reply)
+        Ok(with_relocated_usage(
+            reply,
+            usage::relocate(&self.config.vault, &path, Some(&new_path)),
+        ))
     }
 
     #[tool(
-        description = "Word search over titles, summaries and bodies of the preferences, the current project and all topics (all notes when the project is unknown); best matches first."
+        description = "Word search over titles, summaries and bodies of the preferences, the current project and all topics (all notes when the project is unknown); best matches first.",
+        meta = always_load()
     )]
     fn memory_search(
         &self,
@@ -321,6 +340,14 @@ impl Server {
             })
             .collect();
         Ok(lines.join("\n"))
+    }
+}
+
+// The change is already made and committed: usage bookkeeping failing only adds a line.
+fn with_relocated_usage(reply: String, relocated: Result<(), String>) -> String {
+    match relocated {
+        Ok(()) => reply,
+        Err(e) => format!("{reply}\nwarning: usage counts not moved: {e}"),
     }
 }
 

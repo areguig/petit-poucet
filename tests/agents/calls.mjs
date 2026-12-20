@@ -8,6 +8,7 @@
 // the memory each call carries is exactly one of those whole session views, which must be partial (the vault is oversized), within the budget,
 // and name the situational preference without listing it.
 // The skill looked for is tidy-memory, unless --skill names another for an agent that doesn't get it.
+// With --loaded=<a,b,c>, each call also carries these tools with their input schema (Anthropic format), not left for a tool search.
 import { readFileSync } from "node:fs";
 
 const [log, tools, ...options] = process.argv.slice(2);
@@ -132,6 +133,11 @@ const memoryIn = (call) =>
     ? contextTexts(JSON.parse(call)).reduce((sum, text) => sum + views.reduce((n, view) => n + count(text, view.trimEnd()), 0), 0)
     : count(call, MEMORY);
 
+const loaded = options.find((o) => o.startsWith("--loaded="))?.slice("--loaded=".length).split(",");
+// A deferred tool's schema is sent but kept from the model until a tool search returns it.
+const schemasIn = (call) =>
+  (JSON.parse(call).tools ?? []).filter((tool) => tool.input_schema && tool.defer_loading !== true).map((tool) => tool.name);
+
 let ok = viewOk && calls.length === (reminded ? 4 : 3);
 const reminders = calls.map((call, i) => {
   const memory = memoryIn(call);
@@ -139,8 +145,9 @@ const reminders = calls.map((call, i) => {
   const skills = call.includes(skill);
   const rule = call.includes(CLEAN_AS_YOU_GO);
   const reminder = call.includes("Memory check");
-  console.log(`call ${i + 1}: memory ${memory}x, rule ${rule}, tools ${offered}, skills ${skills}, reminder ${reminder}`);
-  ok &&= memory === 1 && rule && offered && skills;
+  const schemas = !loaded || loaded.every((name) => schemasIn(call).includes(name));
+  console.log(`call ${i + 1}: memory ${memory}x, rule ${rule}, tools ${offered}, skills ${skills}, reminder ${reminder}${loaded ? `, schemas ${schemas}` : ""}`);
+  ok &&= memory === 1 && rule && offered && skills && schemas;
   return reminder;
 });
 ok &&= reminders.join() === (reminded ? "false,false,false,true" : "false,false,false");

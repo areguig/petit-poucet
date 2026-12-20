@@ -151,7 +151,7 @@ Replace today's `~/.config/agent-memory/memory-hook.py` (a working prototype wor
 - **Session start** — prints a short rules block (the prompt-enforced rules of §2) plus the filtered Index. If the vault is missing or unreadable: a one-line "memory unavailable, tell the user, don't write memory elsewhere".
   - Claude Code: `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "…"}}`
   - Copilot CLI: `{"additionalContext": "…"}`
-  - 0.3 adds Codex (Claude's format), Cursor (`{"additional_context": …}`) and Antigravity CLI (a `PreInvocation` hook answering `{"injectSteps": [{"ephemeralMessage": …}]}` before each model call). Each agent's formats live in `src/agent.rs`.
+  - 0.3 adds Codex (Claude's format), Cursor (`{"additional_context": …}`) and Antigravity CLI (a `SessionStart` hook answering `{"injectSteps": [{"systemMessage": {"systemMessage": …}}]}` once per session; until 0.9 a `PreInvocation` hook with an `ephemeralMessage` before each call, which agy 1.6 started keeping in the history). Each agent's formats live in `src/agent.rs`.
 - **Stop** — at the 3rd stop of a session, then every 10th: `{"decision": "block", "reason": "<save reminder>"}`; do nothing when `stop_hook_active` is set. Per-session counter in a file keyed by session id, under the user's `~/.cache/petit-poucet/stops` (a shared temp folder lets another user silence it); a counter that cannot be written is reported on stderr and never fails the session. Cadence configurable.
 
 ## 8. Distribution
@@ -298,6 +298,13 @@ Scope decided 2026-10-26 (owner): one memory for coding agents on a laptop and a
 - #250 the `doctor` tests' snapshot left out `.git`, which Git's background maintenance after `setup` changed mid-test, and compares the vault's HEAD and status. **Built 2026-11-17.**
 - #253 a short name written with its folder (`Topics/lab/short-name`), as agents do after a folder heading, now finds the note like the short name alone. Found in omp on the installed 0.8.0. **Built 2026-11-17.**
 - Moved out: #217 search benchmark (dropped by the owner 2026-11-16).
+
+### 0.9: fixes first (decided 2026-12-19)
+Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, #166, with #15, #24, #147, #167, #244) moves to 0.10. The scope comes from a review of real Claude Code, Codex and omp sessions since 0.8.0 and from the agent CI runs on the latest releases. One PR per issue into `v0.9`; GitHub milestone `v0.9.0` holds the list.
+- Found in the sessions: #258 Claude Code defers the tools' schemas and agents guess the arguments; #260 in omp the memory check after an answer pushes the answer out of view; #245 a reminder when the session has no memory tools; #210 "nothing to save" replies; #242 over-saving and long notes, which also make saves slow (the time goes to the model writing the note, petit-poucet answers in under a second: #259 closed after measuring); #124 the cleanup reminder tied to the session-start budget.
+- Harness changes: #261 Antigravity sends the memory on every model call; #262 Claude Code skips MCP servers in untrusted folders; #263 review agent releases since 0.8.0 and bump the CI pins.
+- Bugs left open: #231, #234. The other bugs listed open (#169, #171, #173–#177, #179–#181, #183, #186, #187) had shipped in 0.7.1 and #228 in 0.8.0; their issues were closed on 2026-12-19.
+- **Built 2026-12-19–20**, one PR each into `v0.9`: #258, #261, #262, #263, #231, #234, #210, #124, #242, #245, #260. Settled in review: a usage file that can't be read is never replaced (#234); `setup` writes omp's presenters setting only when it is absent from a config it can read, never before omp moved older settings to `config.yml` (#260); a Claude Code session's mode is the last `entrypoint` in its transcript, since a resumed conversation goes on in the same file (#245). Found on the way and left for later: #276, link checks reading `[[ ]]` inside inline code.
 
 ### Later, only when needed
 - Homebrew tap and `cargo install`, once the install script has users.

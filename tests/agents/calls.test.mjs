@@ -221,3 +221,33 @@ for (const [name, shape] of Object.entries(UNDELIVERED)) {
     assert.strictEqual(runShaped(shape).status, 1);
   });
 }
+
+const loadedCall = (tools) =>
+  JSON.stringify({ body: JSON.stringify({ tools, input: "the Index below is already loaded fix it now (memory_save or memory_delete) tidy-memory" }) });
+const runLoaded = (...calls) =>
+  spawnSync(
+    "node",
+    [script(), fixture(`loaded-${Math.random()}.jsonl`, calls.map(loadedCall).join("\n")), "memory_read", "--no-reminder", "--loaded=memory_read,memory_save"],
+    { encoding: "utf8" },
+  );
+const bothLoaded = [{ name: "memory_read", input_schema: {} }, { name: "memory_save", input_schema: {} }];
+
+test("--loaded passes when every call carries the named tools with their schema", () => {
+  const run = runLoaded(bothLoaded, bothLoaded, bothLoaded);
+  assert.strictEqual(run.status, 0, run.stdout);
+  assert.match(run.stdout, /schemas true\n$/);
+});
+
+test("--loaded fails when a named tool is only left for a tool search", () => {
+  const searched = [{ name: "memory_read", input_schema: {} }, { name: "ToolSearch", input_schema: {} }];
+  const run = runLoaded(searched, searched, searched);
+  assert.strictEqual(run.status, 1);
+  assert.match(run.stdout, /schemas false/);
+});
+
+test("--loaded fails when a named tool carries its schema but is deferred on one call", () => {
+  const deferred = [{ name: "memory_read", input_schema: {} }, { name: "memory_save", input_schema: {}, defer_loading: true }];
+  const run = runLoaded(bothLoaded, deferred, bothLoaded);
+  assert.strictEqual(run.status, 1);
+  assert.match(run.stdout, /call 2: .*schemas false\n/);
+});

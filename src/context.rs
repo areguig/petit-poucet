@@ -5,8 +5,9 @@ use crate::note::Place;
 use crate::sync_conflict::Conflict;
 use crate::vault::{PREFERENCES, PROJECTS, Vault};
 
-const RULES_BODY: &str = "Memory is for what a later session can't re-derive: the user's decisions, rules and corrections, \
-and facts you verified that the code, git history or the repo's docs don't already record. \
+const RULES_BODY: &str = "Memory is for what a later session will use and can't re-derive: the user's decisions, rules \
+and corrections, and facts you verified that no file, git history or command shows again, in the repo or elsewhere. \
+It is no record of what a session did, and a go-ahead for one action is no standing decision. \
 Open only the notes a task needs with memory_read. Pass your working directory as project_dir.
 - One short fact per note, with its `source`: the user's words, or the file or command that verified it, and when. \
 Search first and update a note rather than add a near-duplicate; read a note before changing or deleting it.
@@ -210,10 +211,16 @@ fn conflict_detail(vault: &Vault, conflict: &Conflict) -> String {
     }
 }
 
-fn fallback(max: usize, notes: usize) -> View {
-    let text = format!(
+// Keeps each notice that still fits: some harnesses tell the user nothing but what the agent relays.
+fn fallback(max: usize, notes: usize, lead: &str) -> View {
+    let mut text = format!(
         "Agent memory (petit-poucet) is over the {max}-byte session budget: {notes} notes not loaded. Use memory_search."
     );
+    for line in lead.lines() {
+        if text.len() + 1 + line.len() <= max {
+            text = format!("{text}\n{line}");
+        }
+    }
     let end = text.floor_char_boundary(max);
     View {
         text: text[..end].to_string(),
@@ -256,7 +263,7 @@ pub fn session_view(vault: &Vault, project: Option<&str>, notices: &[String], ma
             left_items: left.items(),
             left_out: left.summary(),
         },
-        None => fallback(max, pool.notes()),
+        None => fallback(max, pool.notes(), &lead),
     }
 }
 

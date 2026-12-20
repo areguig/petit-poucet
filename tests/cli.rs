@@ -357,9 +357,49 @@ fn session_start_injects_rules_and_the_project_index() {
     assert_eq!(
         claude["systemMessage"],
         format!(
-            "🪨 petit-poucet · 8 notes loaded (preferences + alpha), 2 notes, the topics list left out of the {max}-byte budget: ask your agent to tidy your memory"
+            "🪨 petit-poucet · 8 notes loaded (preferences + alpha), 2 notes, the topics list left out of the {max}-byte budget\n\
+             🪨 petit-poucet · a memory cleanup is due (this session's notes overflow its {max}-byte budget): ask to tidy your memory"
         )
     );
+}
+
+// Memory's purpose, said the same way where agents read it: session start, the stop reminder and the memory skill (#242).
+#[test]
+fn the_rules_the_reminder_and_the_skill_say_what_memory_is_for() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let event = serde_json::json!({"cwd": home.path(), "session_id": "purpose-242"}).to_string();
+    let start: serde_json::Value = serde_json::from_str(&hook(
+        home.path(),
+        &["session-start", "--agent", "claude"],
+        &event,
+    ))
+    .unwrap();
+    let rules = start["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The reminder comes at the third stop.
+    let mut reminder = String::new();
+    for _ in 0..3 {
+        reminder = hook(home.path(), &["stop", "--agent", "claude"], &event);
+    }
+    let skill =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/memory/SKILL.md"))
+            .unwrap();
+    for (name, text) in [("rules", rules), ("reminder", reminder), ("skill", skill)] {
+        for part in [
+            "a later session will use",
+            "no file, git history or command shows again",
+            "go-ahead for one action",
+        ] {
+            assert!(text.contains(part), "{name} lacks {part:?}: {text}");
+        }
+    }
 }
 
 #[test]
@@ -624,6 +664,93 @@ fn session_start_reminds_of_a_due_cleanup() {
     );
 }
 
+// A session that no longer loads all its notes proposes a cleanup, whatever the changed-notes threshold (#124).
+#[test]
+fn session_start_proposes_a_cleanup_once_its_notes_overflow_the_budget() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    copy_dir(Path::new(FIXTURE), &vault);
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let config = home.path().join(".config/petit-poucet/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        text.replace(
+            "session_start_max_bytes = 8000",
+            "session_start_max_bytes = 2000",
+        ),
+    )
+    .unwrap();
+    let cleaned = jiff::Timestamp::now();
+    fs::write(vault.join(".last-cleanup"), format!("{cleaned:.9}\n")).unwrap();
+    let alpha_checkout = home.path().join("alpha");
+    fs::create_dir(&alpha_checkout).unwrap();
+    let event = serde_json::json!({"cwd": alpha_checkout}).to_string();
+    let start = || -> String {
+        let reply: serde_json::Value = serde_json::from_str(&hook(
+            home.path(),
+            &["session-start", "--agent", "claude"],
+            &event,
+        ))
+        .unwrap();
+        reply["systemMessage"].as_str().unwrap().to_string()
+    };
+    assert!(
+        !start().contains("cleanup is due"),
+        "nothing changed since the last cleanup"
+    );
+
+    let summary = "a preference long enough to fill the budget ".repeat(4);
+    for i in 0..20 {
+        fs::write(
+            vault.join(format!("Preferences/filler-{i}.md")),
+            format!("---\ntype: user\nscope: all repos\nsummary: {summary}{i}\n---\n\nx\n"),
+        )
+        .unwrap();
+    }
+    let shown = start();
+    assert!(
+        shown.ends_with("\n🪨 petit-poucet · a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory"),
+        "{shown}"
+    );
+    assert_eq!(shown.matches("tidy").count(), 1, "one ask: {shown}");
+    let copilot: serde_json::Value = serde_json::from_str(&hook(
+        home.path(),
+        &["session-start", "--agent", "copilot"],
+        &event,
+    ))
+    .unwrap();
+    let context = copilot["additionalContext"].as_str().unwrap();
+    assert!(
+        context.contains("Tell the user once, in one line: petit-poucet: a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory."),
+        "an agent whose harness shows no hook line relays it: {context}"
+    );
+
+    // With a sync conflict too, the minimum budget keeps both lines the agent relays.
+    fs::write(
+        vault.join("Preferences/filler-0.sync-conflict-20261026-101112-ABCDEF7.md"),
+        "older version\n",
+    )
+    .unwrap();
+    let copilot: serde_json::Value = serde_json::from_str(&hook(
+        home.path(),
+        &["session-start", "--agent", "copilot"],
+        &event,
+    ))
+    .unwrap();
+    let context = copilot["additionalContext"].as_str().unwrap();
+    assert!(context.len() <= 2000, "{} bytes", context.len());
+    for relayed in [
+        "Tell the user once, in one line: petit-poucet: 1 note has a sync conflict: ask your agent to merge it.",
+        "Tell the user once, in one line: petit-poucet: a memory cleanup is due (this session's notes overflow its 2000-byte budget): ask to tidy your memory.",
+    ] {
+        assert!(context.contains(relayed), "{relayed}: {context}");
+    }
+}
+
 #[test]
 fn session_start_says_when_memory_is_unavailable() {
     let home = TempDir::new().unwrap();
@@ -663,7 +790,7 @@ fn session_start_without_a_vault_offers_to_create_one() {
 }
 
 #[test]
-fn stop_reminder_does_not_require_a_fixed_reply() {
+fn stop_reminder_asks_for_no_fixed_reply_and_a_short_one_when_nothing_is_saved() {
     for agent in [
         "claude",
         "codex",
@@ -685,7 +812,77 @@ fn stop_reminder_does_not_require_a_fixed_reply() {
             .or_else(|| reply["followup_message"].as_str())
             .unwrap();
         assert!(!reason.contains("reply only"), "{agent}: {reason}");
+        // The harness needs a reply; it shouldn't bury the answer above it under a justification (#210).
+        assert!(
+            reason.contains("If nothing needs saving, say so in a few words: don't explain why or restate where things stand."),
+            "{agent}: {reason}"
+        );
     }
+}
+
+// `claude -p` and Agent SDK clients (an ACP front end) have nobody to read the reminder; missing or unknown, it stays (#245).
+// A resumed conversation goes on in the same transcript, its new lines marked by the run that resumed it.
+#[test]
+fn claude_reminds_only_in_sessions_a_person_started() {
+    let home = TempDir::new().unwrap();
+    let transcript_of = |name: &str, entrypoints: &[Option<&str>]| {
+        let path = home.path().join(format!("{name}.jsonl"));
+        let mut lines = String::from("{\"type\":\"summary\"}\n");
+        for entrypoint in entrypoints {
+            let entry = entrypoint.map_or(
+                serde_json::json!({"type": "user"}),
+                |e| serde_json::json!({"type": "user", "entrypoint": e}),
+            );
+            lines += &format!("{entry}\n");
+        }
+        std::fs::write(&path, lines).unwrap();
+        path
+    };
+    let transcript = |name: &str, entrypoint: Option<&str>| transcript_of(name, &[entrypoint]);
+    let reminded = |name: &str, transcript: Option<std::path::PathBuf>| {
+        let event =
+            serde_json::json!({"session_id": format!("{name}-245"), "transcript_path": transcript})
+                .to_string();
+        (0..3)
+            .map(|_| hook(home.path(), &["stop", "--agent", "claude"], &event))
+            .any(|reply| !reply.is_empty())
+    };
+    assert!(!reminded(
+        "print",
+        Some(transcript("print", Some("sdk-cli")))
+    ));
+    assert!(!reminded("sdk", Some(transcript("sdk", Some("sdk-ts")))));
+    assert!(reminded(
+        "terminal",
+        Some(transcript("terminal", Some("cli")))
+    ));
+    assert!(reminded(
+        "ide",
+        Some(transcript("ide", Some("claude-vscode")))
+    ));
+    assert!(!reminded(
+        "resumed-headless",
+        Some(transcript_of(
+            "resumed-headless",
+            &[Some("cli"), Some("sdk-cli")]
+        ))
+    ));
+    assert!(reminded(
+        "resumed-terminal",
+        Some(transcript_of(
+            "resumed-terminal",
+            &[Some("sdk-cli"), Some("cli")]
+        ))
+    ));
+    // A later record that only mentions the word sets no mode.
+    let titled = transcript("titled", Some("sdk-cli"));
+    let mut lines = fs::read_to_string(&titled).unwrap();
+    lines += "{\"type\":\"summary\",\"summary\":\"entrypoint\"}\n";
+    fs::write(&titled, lines).unwrap();
+    assert!(!reminded("titled", Some(titled)));
+    assert!(reminded("unmarked", Some(transcript("unmarked", None))));
+    assert!(reminded("missing", Some(home.path().join("missing.jsonl"))));
+    assert!(reminded("none", None));
 }
 
 #[test]
@@ -845,6 +1042,21 @@ fn setup(home: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), stdout(&output))
 }
 
+// A PATH folder holding the host's git alone, for a test about a program missing from PATH.
+fn only_git_on_path() -> TempDir {
+    let git = format!("git{}", std::env::consts::EXE_SUFFIX);
+    let host_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join(&git))
+        .find(|path| path.is_file())
+        .unwrap();
+    let bin = TempDir::new().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&host_git, bin.path().join(&git)).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&host_git, bin.path().join(&git)).unwrap();
+    bin
+}
+
 fn write(home: &Path, path: &str, text: &str) {
     let path = home.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -976,16 +1188,7 @@ fn sync_without_syncthing_says_how_to_install_it() {
     let text = fs::read_to_string(&stignore).unwrap();
     fs::write(&stignore, format!("!/Index.md\n{text}")).unwrap();
     // Only git on PATH: Syncthing may be installed next to the host's git (#175).
-    let git = format!("git{}", std::env::consts::EXE_SUFFIX);
-    let host_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join(&git))
-        .find(|path| path.is_file())
-        .unwrap();
-    let bin = TempDir::new().unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&host_git, bin.path().join(&git)).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&host_git, bin.path().join(&git)).unwrap();
+    let bin = only_git_on_path();
 
     // A fresh machine often has no git identity yet: the files are written all the same (#140).
     let output = without_git_identity(&mut petit_poucet(home.path()))
@@ -1672,7 +1875,7 @@ fn setup_wires_antigravity_in_and_out() {
         mcp["mcpServers"]["petit-poucet"]["command"],
         exe.display().to_string()
     );
-    assert!(read("hooks.json")["petit-poucet"]["PreInvocation"].is_array());
+    assert!(read("hooks.json")["petit-poucet"]["SessionStart"].is_array());
     assert!(
         out.ends_with(&format!(
             "Antigravity CLI skills: installed in {} (with the memory-cleanup subagent)\n",
@@ -1750,19 +1953,48 @@ fn setup_wires_opencode_in_and_out() {
     assert!(!config.join("agents/memory-cleanup.md").exists());
 }
 
+// An omp that can't turn on its transcript presenters still gets the memory (#260).
+#[test]
+fn setup_wires_omp_when_its_presenters_setting_cannot_be_set() {
+    let home = TempDir::new().unwrap();
+    write(home.path(), ".omp/agent/mcp.json", "{}");
+    let bin = only_git_on_path();
+    let output = petit_poucet(home.path())
+        .env("PATH", bin.path())
+        .args(["setup", "--agent", "omp"])
+        .output()
+        .unwrap();
+    let out = stdout(&output);
+    assert!(
+        out.contains("omp: set up (MCP server in mcp.json, extension in extensions/petit-poucet.js); memory work drawn in full: can't run `omp`"),
+        "{out}"
+    );
+    assert!(
+        home.path()
+            .join(".omp/agent/extensions/petit-poucet.js")
+            .is_file()
+    );
+}
+
 #[test]
 fn setup_wires_omp_in_and_out() {
     let home = TempDir::new().unwrap();
     let config = home.path().join(".omp/agent");
     let mine = r#"{"mcpServers": {"other": {"url": "http://localhost:1"}}}"#;
     write(home.path(), ".omp/agent/mcp.json", mine);
+    // Already set, so setup runs no `omp`; the omp agent check covers `omp config set`.
+    write(
+        home.path(),
+        ".omp/agent/config.yml",
+        "extensionRenderers:\n  transcriptPresenters: true\n",
+    );
     let exe = dunce::canonicalize(Path::new(env!("CARGO_BIN_EXE_petit-poucet"))).unwrap();
 
     let (ok, out) = setup(home.path(), &[]);
     assert!(ok, "{out}");
     assert!(
         out.contains(
-            "omp: set up (MCP server in mcp.json, extension in extensions/petit-poucet.js)\n"
+            "omp: set up (MCP server in mcp.json, extension in extensions/petit-poucet.js, compact memory rows in config.yml)\n"
         ),
         "{out}"
     );
@@ -1818,7 +2050,7 @@ fn antigravity_hooks_reply_in_antigravity_format() {
         .args(["init", vault.to_str().unwrap()])
         .assert()
         .success();
-    let event = serde_json::json!({"conversationId": "a-1", "workspacePaths": [home.path()], "invocationNum": 0});
+    let event = serde_json::json!({"conversationId": "a-1", "workspacePaths": [home.path()]});
     let start: serde_json::Value = serde_json::from_str(&hook(
         home.path(),
         &["session-start", "--agent", "antigravity"],
@@ -1826,7 +2058,7 @@ fn antigravity_hooks_reply_in_antigravity_format() {
     ))
     .unwrap();
     assert!(
-        start["injectSteps"][0]["ephemeralMessage"]
+        start["injectSteps"][0]["systemMessage"]["systemMessage"]
             .as_str()
             .unwrap()
             .starts_with("Agent memory (petit-poucet)"),

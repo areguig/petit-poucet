@@ -52,6 +52,8 @@ doctor() {
 # start_model: runs the mock model (model.mjs, after `npm ci --prefix tests/agents`); agents reach it at $model_url.
 start_model() {
   calls="$HOME/calls.jsonl"
+  # Emptied before the start, so a restart never reads the previous server's port.
+  : > "$HOME/model-port"
   node "$repo/tests/agents/model.mjs" "$calls" > "$HOME/model-port" &
   model_pid=$!
   trap 'kill $model_pid 2>/dev/null' EXIT

@@ -47,6 +47,19 @@ fn an_agent_saves_finds_and_reads_a_note() {
             "memory_search"
         ]
     );
+    let mut always_loaded: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["_meta"]["anthropic/alwaysLoad"] == true)
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    always_loaded.sort();
+    assert_eq!(
+        always_loaded,
+        ["memory_read", "memory_save", "memory_search"],
+        "Claude Code loads these schemas up front instead of letting agents guess the arguments"
+    );
 
     let (is_error, missing) = client.call("memory_index", json!({}));
     assert!(
@@ -947,14 +960,159 @@ fn a_review_counts_a_usage_conflict_copy_once() {
     assert!(!is_error, "{moved}");
     let (pages, _) = review_pages(&mut client, true);
     assert!(
-        pages.concat().contains("| 7r 2026-10-22 | counted"),
-        "{pages:?}"
+        !pages.concat().contains("| 7r"),
+        "the other machines' counts restart on a move: {pages:?}"
     );
     assert_eq!(
         std::fs::read_to_string(&copy).unwrap(),
         usage(4, "2026-10-26"),
         "the copy is left as synced"
     );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// Each machine writes only its own usage file, so Syncthing never sees two machines change the same one (#234).
+#[test]
+fn a_move_or_delete_leaves_other_machines_usage_files_alone() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    for title in ["Counted", "Dropped"] {
+        let (is_error, saved) = client.call(
+            "memory_save",
+            json!({"type": "user", "scope": "all repos", "title": title, "summary": title.to_lowercase(),
+                   "fact": "A fact.", "source": "the user on 2026-10-30", "how_to_apply": "Always."}),
+        );
+        assert!(!is_error, "{saved}");
+    }
+    std::fs::create_dir(vault.join(".usage")).unwrap();
+    let other = vault.join(".usage/other.json");
+    let other_text = r#"{"notes": {"Preferences/counted": {"reads": 2, "last_read": "2026-10-22"}, "Preferences/dropped": {"reads": 3, "last_read": "2026-10-23"}}}"#;
+    std::fs::write(&other, other_text).unwrap();
+    let (is_error, read) = client.call("memory_read", json!({"path": "Preferences/counted"}));
+    assert!(!is_error, "{read}");
+
+    let (is_error, moved) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/counted", "new_path": "Preferences/moved"}),
+    );
+    assert!(!is_error, "{moved}");
+    let (_, _) = client.call("memory_read", json!({"path": "Preferences/dropped"}));
+    let (is_error, deleted) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/dropped", "reason": "test"}),
+    );
+    assert!(!is_error, "{deleted}");
+
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), other_text);
+    let (pages, _) = review_pages(&mut client, true);
+    let text = pages.concat();
+    let today = jiff::Zoned::now().date();
+    assert!(
+        text.contains(&format!("| 1r {today} | counted")),
+        "this machine's read follows the move, the other's restart: {text}"
+    );
+    assert!(!text.contains("dropped"), "{text}");
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// A damaged usage file keeps its bytes: no move or delete replaces this machine's counts with empty ones.
+#[test]
+fn a_move_or_delete_leaves_a_damaged_usage_file_as_it_is() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    for title in ["Counted", "Other"] {
+        let (is_error, saved) = client.call(
+            "memory_save",
+            json!({"type": "user", "scope": "all repos", "title": title, "summary": title,
+                   "fact": "A fact.", "source": "the user on 2026-10-30", "how_to_apply": "Always."}),
+        );
+        assert!(!is_error, "{saved}");
+    }
+    client.call("memory_read", json!({"path": "Preferences/counted"}));
+    let own = std::fs::read_dir(vault.join(".usage"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let damaged = b"{\"notes\": {\"Preferences/counted\": {\"reads\": 7".to_vec();
+    std::fs::write(&own, &damaged).unwrap();
+
+    let (is_error, moved) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/other", "new_path": "Preferences/moved"}),
+    );
+    assert!(
+        !is_error && moved.contains("\nwarning: usage counts not moved: "),
+        "{moved}"
+    );
+    client.call("memory_read", json!({"path": "Preferences/moved"}));
+    let (is_error, deleted) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/moved", "reason": "test"}),
+    );
+    assert!(
+        !is_error && deleted.contains("\nwarning: usage counts not moved: "),
+        "{deleted}"
+    );
+    assert_eq!(std::fs::read(&own).unwrap(), damaged);
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_move_or_delete_whose_usage_counts_cannot_follow_still_succeeds() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Counted", "summary": "counted",
+               "fact": "A fact.", "source": "the user on 2026-10-30", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error, "{saved}");
+    // A file where the usage folder should be: no usage file can be written.
+    std::fs::write(vault.join(".usage"), "").unwrap();
+
+    let (is_error, moved) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/counted", "new_path": "Preferences/moved"}),
+    );
+    assert!(!is_error, "{moved}");
+    assert!(
+        moved.starts_with("moved Preferences/counted to Preferences/moved")
+            && moved.contains("\nwarning: usage counts not moved: "),
+        "{moved}"
+    );
+    assert!(vault.join("Preferences/moved.md").is_file());
+
+    client.call("memory_read", json!({"path": "Preferences/moved"}));
+    let (is_error, deleted) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/moved", "reason": "test"}),
+    );
+    assert!(!is_error, "{deleted}");
+    assert!(
+        deleted.contains("\nwarning: usage counts not moved: "),
+        "{deleted}"
+    );
+    assert!(!vault.join("Preferences/moved.md").exists());
     drop(client);
     assert!(child.wait().unwrap().success());
 }
@@ -2231,6 +2389,209 @@ fn a_short_name_written_with_its_folder_finds_the_note() {
         "{text}"
     );
 
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// Nothing that can block waits forever: one stuck process must not stop every agent's memory (#231).
+#[test]
+fn a_vault_lock_held_elsewhere_fails_a_save_and_delays_a_read_only_for_a_while() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Held", "summary": "held",
+               "fact": "A fact.", "source": "the user on 2026-12-19", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error, "{saved}");
+    // Another process holding the lock, as a server stuck in a commit would.
+    let held = std::fs::File::open(vault.join(".petit-poucet/lock")).unwrap();
+    held.lock().unwrap();
+
+    let started = std::time::Instant::now();
+    let (is_error, read) = client.call("memory_read", json!({"path": "Preferences/held"}));
+    assert!(!is_error && read.contains("A fact."), "{read}");
+    assert!(
+        started.elapsed().as_secs() < 30,
+        "the read skips its count once the wait is over: {:?}",
+        started.elapsed()
+    );
+
+    let started = std::time::Instant::now();
+    let (is_error, refused) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Waits", "summary": "waits",
+               "fact": "A fact.", "source": "the user on 2026-12-19", "how_to_apply": "Always."}),
+    );
+    assert!(
+        is_error && refused.contains("another petit-poucet process holds the vault lock"),
+        "{refused}"
+    );
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    drop(held);
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_commit_that_never_finishes_is_stopped_and_says_how_to_clear_its_lock() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    // Git runs hooks through sh on every OS, Git for Windows included.
+    let hook = vault.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (mut child, mut client, _) = start(home.path());
+    let save = |title: &str| {
+        json!({"type": "user", "scope": "all repos", "title": title, "summary": title.to_lowercase(),
+               "fact": "A fact.", "source": "the user on 2026-12-19", "how_to_apply": "Always."})
+    };
+
+    let started = std::time::Instant::now();
+    let (is_error, stuck) = client.call("memory_save", save("Stuck"));
+    assert!(!is_error, "{stuck}");
+    assert!(
+        stuck.contains("not committed: git commit")
+            && stuck.contains("stopped after 15 s")
+            && stuck.contains("remove that file once no git is running"),
+        "{stuck}"
+    );
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+
+    // What the user does with that advice; petit-poucet never deletes a git lock it can't prove is its own.
+    std::fs::remove_file(&hook).unwrap();
+    let _ = std::fs::remove_file(vault.join(".git/index.lock"));
+    let (is_error, next) = client.call("memory_save", save("Next"));
+    assert!(!is_error && !next.contains("not committed"), "{next}");
+    let log = std::process::Command::new("git")
+        .args([
+            "-C",
+            vault.to_str().unwrap(),
+            "log",
+            "--name-only",
+            "--format=",
+        ])
+        .output()
+        .unwrap();
+    let files = String::from_utf8_lossy(&log.stdout);
+    assert!(files.contains("Preferences/next.md"), "{files}");
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// A hook's background process inherits git's output: git exits, but the pipe stays open for as long as it runs.
+#[test]
+fn a_hook_that_leaves_a_process_behind_does_not_hold_up_the_save() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let hook = vault.join(".git/hooks/post-commit");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 60 &\n").unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    let started = std::time::Instant::now();
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Behind", "summary": "behind",
+               "fact": "A fact.", "source": "the user on 2026-12-19", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error && !saved.contains("not committed"), "{saved}");
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// Our commit failing on another git's lock must leave that lock alone: deleting it would break that git's work.
+#[test]
+fn a_git_lock_held_by_another_process_is_left_in_place() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let lock = vault.join(".git/index.lock");
+    std::fs::write(&lock, "another git's index").unwrap();
+    // As if that git took the lock after our commit began, which a modification time can't tell apart.
+    std::fs::File::options()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .unwrap();
+
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Locked", "summary": "locked",
+               "fact": "A fact.", "source": "the user on 2026-12-19", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error && saved.contains("not committed"), "{saved}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "another git's index"
+    );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// git makes the commit, then runs post-commit: a hook stuck there must not turn a made commit into "not committed".
+#[test]
+fn a_commit_made_before_a_stuck_post_commit_hook_counts_as_made() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    // A hook that edits the saved note, then stalls: the commit holds the note as saved.
+    let hook = vault.join(".git/hooks/post-commit");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho reformatted >> Preferences/made.md\nsleep 60\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    let started = std::time::Instant::now();
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "user", "scope": "all repos", "title": "Made", "summary": "made",
+               "fact": "A fact.", "source": "the user on 2026-12-19", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error && !saved.contains("not committed"), "{saved}");
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    let committed = std::process::Command::new("git")
+        .args([
+            "-C",
+            vault.to_str().unwrap(),
+            "show",
+            "HEAD:Preferences/made.md",
+        ])
+        .output()
+        .unwrap();
+    let committed = String::from_utf8_lossy(&committed.stdout);
+    assert!(
+        committed.contains("A fact.") && !committed.contains("reformatted"),
+        "{committed}"
+    );
     drop(client);
     assert!(child.wait().unwrap().success());
 }

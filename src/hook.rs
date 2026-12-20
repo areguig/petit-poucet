@@ -19,8 +19,10 @@ const EVERY: u32 = 10;
 
 // Do not require silence: some harnesses retry or error on an empty response.
 const REMINDER: &str = "Memory check: did this session produce a user decision, correction or preference, \
-or a fact you verified that the code, git history or the repo's docs don't already record, \
-that memory doesn't hold yet or holds wrongly? If yes, save or fix it with memory_save. \
+or a fact you verified that no file, git history or command shows again, that a later session will use \
+and memory doesn't hold yet or holds wrongly? Not what this session did, nor a go-ahead for one action. \
+If yes, save or fix it with memory_save. \
+If nothing needs saving, say so in a few words: don't explain why or restate where things stand. \
 If you were waiting for the user's answer or approval, keep waiting. \
 Otherwise carry on with any unfinished task, or end your turn as usual.";
 
@@ -122,7 +124,12 @@ fn memory_context(
     }
     let notices = conflicts_notice(&vault)
         .into_iter()
-        .chain(cleanup::due(&vault, &config.limits, SystemTime::now()))
+        .chain(cleanup::due(
+            &vault,
+            &config.limits,
+            project,
+            SystemTime::now(),
+        ))
         .chain(release.iter().cloned())
         .collect();
     let (told_agent, shown_user) = route(agent, notices);
@@ -130,9 +137,7 @@ fn memory_context(
     let view = context::session_view(&vault, project, &told_agent, max);
     let scope = project.map_or("preferences".to_string(), |p| format!("preferences + {p}"));
     let left_out = view.left_out.map_or(String::new(), |left_out| {
-        format!(
-            ", {left_out} left out of the {max}-byte budget: ask your agent to tidy your memory"
-        )
+        format!(", {left_out} left out of the {max}-byte budget")
     });
     let notes = context::counted(view.loaded, "note", "notes");
     let loaded = format!("{PEBBLE} {notes} loaded ({scope}){left_out}");
@@ -151,7 +156,7 @@ pub(crate) fn conflicts_notice(vault: &Vault) -> Option<String> {
 
 // Reminds at the 3rd stop of a session, then every 10th; never without a session id to count by.
 pub fn stop(agent: Agent, event: &Value) -> Option<Value> {
-    if agent.after_reminder(event) {
+    if agent.after_reminder(event) || agent.unattended(event) {
         return None;
     }
     let session = agent.session(event)?;

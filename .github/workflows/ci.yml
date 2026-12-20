@@ -28,3 +28,8 @@ jobs:
       - run: cargo test --no-fail-fast
       - run: sh tests/agents/lib.test.sh
         shell: bash
+      - run: node --test tests/agents/*.test.mjs
+        shell: bash
+      # The rules bench's scorers and evidence; the bench itself needs real models and stays manual.
+      - if: runner.os != 'Windows'
+        run: python3 -I tests/bench/rules/bench.py --self-test
