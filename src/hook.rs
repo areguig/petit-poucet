@@ -156,7 +156,7 @@ pub(crate) fn conflicts_notice(vault: &Vault) -> Option<String> {
 
 // Reminds at the 3rd stop of a session, then every 10th; never without a session id to count by.
 pub fn stop(agent: Agent, event: &Value) -> Option<Value> {
-    if agent.after_reminder(event) {
+    if agent.after_reminder(event) || agent.unattended(event) {
         return None;
     }
     let session = agent.session(event)?;

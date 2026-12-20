@@ -31,7 +31,8 @@ for turn in one two three; do
   resume=--continue
 done
 cd "$repo"
-check_calls mcp__petit-poucet__memory_search --loaded=mcp__petit-poucet__memory_read,mcp__petit-poucet__memory_save,mcp__petit-poucet__memory_search
+# `claude -p` marks its sessions sdk-cli: nobody reads a reminder there (#245).
+check_calls mcp__petit-poucet__memory_search --no-reminder --loaded=mcp__petit-poucet__memory_read,mcp__petit-poucet__memory_save,mcp__petit-poucet__memory_search
 check_update
 
 big_vault

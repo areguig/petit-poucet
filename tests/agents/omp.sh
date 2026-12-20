@@ -84,6 +84,27 @@ omp -p --model mock/mock --no-title --approval-mode yolo petit-poucet-save </dev
 cd "$repo"
 check_save
 
+# Sessions where the agent can't save, so a reminder would ask for the impossible: no reminder (#245).
+# Without petit-poucet's MCP server, as an ACP client started one; with the server but memory_save turned off.
+no_save_session() {
+  : > "$calls"
+  cd "$(mktemp -d)"
+  omp -p --model mock/mock --no-title "$@" one two three </dev/null >/dev/null
+  cd "$repo"
+  [ "$(wc -l < "$calls")" -eq 3 ] || fail "expected 3 calls without memory_save ($*), got $(wc -l < "$calls")"
+  if grep -q "Memory check" "$calls"; then fail "a session without memory_save ($*) got the reminder"; fi
+  status=0
+  node "$repo/tests/agents/offered.mjs" "$calls" mcp__petit_poucet_memory_save || status=$?
+  [ "$status" -eq 1 ] || fail "memory_save reached the model, or the log is unreadable ($*): status $status"
+}
+no_save_session --only-mcp=another-server
+cat > "$HOME/no-save.js" <<'JS'
+export default function (pi) {
+  pi.on("session_start", () => pi.setActiveTools(pi.getActiveTools().filter((name) => !name.endsWith("memory_save"))));
+}
+JS
+no_save_session -e "$HOME/no-save.js"
+
 # What the user sees (#260): interactive omp, with a mock model whose memory check searches and saves.
 kill "$model_pid"
 : > "$calls"
