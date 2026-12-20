@@ -89,7 +89,8 @@ check_save
 no_save_session() {
   : > "$calls"
   cd "$(mktemp -d)"
-  omp -p --model mock/mock --no-title "$@" one two three </dev/null >/dev/null
+  # omp waits 250 ms for MCP servers, then adds a late server's tools: no-save.js would run before memory_save exists.
+  OMP_MCP_STARTUP_TIMEOUT_MS=0 omp -p --model mock/mock --no-title "$@" one two three </dev/null >/dev/null
   cd "$repo"
   [ "$(wc -l < "$calls")" -eq 3 ] || fail "expected 3 calls without memory_save ($*), got $(wc -l < "$calls")"
   if grep -q "Memory check" "$calls"; then fail "a session without memory_save ($*) got the reminder"; fi
