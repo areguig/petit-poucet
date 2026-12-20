@@ -96,4 +96,4 @@ In the next session, once memory is loaded:
 
 - [Install and set up](https://github.com/areguig/petit-poucet/blob/main/docs/setup.md): what `setup` writes for each agent, settings
 - [Reference](https://github.com/areguig/petit-poucet/blob/main/docs/reference.md): tools, skills, commands
-- [llms.txt](https://areguig.github.io/petit-poucet/llms.txt)
+- [llms.txt](https://petit-poucet.hacklee.dev/llms.txt)
