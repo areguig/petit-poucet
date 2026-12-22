@@ -190,6 +190,33 @@ mod tests {
         assert_eq!(after, before, "same scope: no confirmation, no rewrite");
     }
 
+    // Code examples keep the old path, prose follows the move (#276).
+    #[test]
+    fn a_move_leaves_links_inside_code_alone() {
+        let (tmp, config) = vault();
+        let body = "# Self\n\nProse [[Preferences/self#Examples|examples]] here.\n\nUse `[[ -n \"$x\" ]]` in bash, not [[Preferences/self]].\n\n```sh\n[[Preferences/self#Examples|examples]]\n```\n\n    [[Preferences/self#Examples|examples]]\n";
+        fs::write(
+            tmp.path().join("Preferences/self.md"),
+            format!(
+                "---\ntype: reference\nscope: all repos\nsummary: s\ncreated: 2026-09-24\ntags: [agent-memory]\n---\n\n{body}"
+            ),
+        )
+        .unwrap();
+        move_note(
+            &config,
+            request("Preferences/self", "Preferences/renamed"),
+            "test",
+        )
+        .unwrap();
+        let moved = fs::read_to_string(tmp.path().join("Preferences/renamed.md")).unwrap();
+        let expected = body.replacen(
+            "Prose [[Preferences/self#Examples|examples]] here.\n\nUse `[[ -n \"$x\" ]]` in bash, not [[Preferences/self]].",
+            "Prose [[Preferences/renamed#Examples|examples]] here.\n\nUse `[[ -n \"$x\" ]]` in bash, not [[Preferences/renamed]].",
+            1,
+        );
+        assert!(moved.ends_with(&expected), "{moved}");
+    }
+
     #[test]
     fn a_rename_rewrites_the_note_s_own_links() {
         let (tmp, config) = vault();
