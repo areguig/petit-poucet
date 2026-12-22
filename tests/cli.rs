@@ -44,6 +44,55 @@ notes: 20, errors: 17, warnings: 4
     );
 }
 
+// A hand-edited note never went through memory_save: check names the rules it broke, and rewrites nothing (#287).
+// A project whose key is no slug stays clean: memory_save names a project after the repo's own folder (#293).
+#[test]
+fn check_reports_the_invariants_a_hand_edited_note_can_break() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    copy_dir(
+        &Path::new(FIXTURE).with_file_name("note-invariants"),
+        &vault,
+    );
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let notes = |root: &Path| {
+        let mut found: Vec<(String, String)> = walkdir::WalkDir::new(root)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|e| e == "md"))
+            .map(|entry| {
+                (
+                    entry.path().display().to_string(),
+                    fs::read_to_string(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let before = notes(&vault);
+
+    let output = petit_poucet(home.path()).arg("check").output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        stdout(&output),
+        "\
+Preferences/when-two-lines.md: error: applies_when must be one line
+\
+Projects/app/when-on-a-project-note.md: error: applies_when is only for preferences (scope `all repos`)
+\
+Topics/Bad Topic/nas-backup.md: error: topic key `Bad Topic` must be lowercase letters, digits and hyphens
+\
+notes: 6, errors: 3, warnings: 0
+"
+    );
+    assert_eq!(notes(&vault), before, "check only reports");
+}
+
 #[test]
 fn check_reports_near_duplicates_by_meaning_words_in_each_note_language() {
     let home = TempDir::new().unwrap();

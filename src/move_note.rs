@@ -37,6 +37,10 @@ pub fn move_note(
             let mut fm = fm.clone();
             fm.scope = scope.to_string();
             fm.updated = Some(jiff::Zoned::now().date());
+            // A condition belongs to a preference: another scope would load the note in every session of it (#287).
+            if scope != note::ALL_REPOS {
+                fm.applies_when = None;
+            }
             note::render(&fm, &note.body)?
         }
         _ => fs::read_to_string(&old_file).map_err(|e| e.to_string())?,
@@ -61,8 +65,6 @@ pub fn move_note(
 }
 
 fn check_destination(vault: &Vault, new: &str) -> Result<(), String> {
-    // The shape memory_save gives names: anything else could write lines into the Index or a path outside the vault.
-    let is_slug = |name: &str| !name.is_empty() && slug::slugify(name) == name;
     let known_project = |key: &str| {
         vault
             .projects
@@ -70,9 +72,9 @@ fn check_destination(vault: &Vault, new: &str) -> Result<(), String> {
             .any(|p| p.key == key && p.identity.is_ok())
     };
     let valid = match new.split('/').collect::<Vec<_>>()[..] {
-        [PREFERENCES, name] => is_slug(name),
-        [PROJECTS, key, name] => is_slug(name) && known_project(key),
-        [TOPICS, key, name] => is_slug(name) && is_slug(key),
+        [PREFERENCES, name] => note::is_slug(name),
+        [PROJECTS, key, name] => note::is_slug(name) && known_project(key),
+        [TOPICS, key, name] => note::is_slug(name) && note::is_slug(key),
         _ => false,
     };
     if !valid {
@@ -107,6 +109,11 @@ mod tests {
         write(
             "Projects/app/_project.md",
             "---\ntype: project-identity\nfolders: [app]\n---\n",
+        );
+        // memory_save names a project after the repo's own folder, which may be no slug at all (#293).
+        write(
+            "Projects/My Project/_project.md",
+            "---\ntype: project-identity\nfolders: [My Project]\n---\n",
         );
         write(
             "Preferences/rule.md",
@@ -268,6 +275,54 @@ mod tests {
                 move_note(&config, request("Preferences/other", new_path), "test").unwrap_err();
             assert!(err.contains(expected), "{new_path}: {err}");
         }
+    }
+
+    // A project keeps the key memory_save gave it: a note enters it and is renamed inside it (#293).
+    #[test]
+    fn a_move_into_and_within_a_project_whose_key_is_not_a_slug_is_allowed() {
+        let (tmp, config) = vault();
+        move_note(
+            &config,
+            request("Preferences/fact", "Projects/My Project/fact"),
+            "test",
+        )
+        .unwrap();
+        move_note(
+            &config,
+            request(
+                "Projects/My Project/fact",
+                "Projects/My Project/fact-renamed",
+            ),
+            "test",
+        )
+        .unwrap();
+        assert!(!tmp.path().join("Preferences/fact.md").exists());
+        assert!(
+            tmp.path()
+                .join("Projects/My Project/fact-renamed.md")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn moving_a_preference_to_another_scope_clears_its_applies_when() {
+        let (tmp, config) = vault();
+        let file = tmp.path().join("Preferences/rule.md");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replace(
+                "tags: [agent-memory]",
+                "tags: [agent-memory]\napplies_when: when editing Rust",
+            ),
+        )
+        .unwrap();
+        let mut confirmed = request("Preferences/rule", "Projects/app/rule");
+        confirmed.user_confirmed = true;
+        move_note(&config, confirmed, "test").unwrap();
+        let moved = fs::read_to_string(tmp.path().join("Projects/app/rule.md")).unwrap();
+        assert!(moved.contains("scope: app\n"), "{moved}");
+        assert!(!moved.contains("applies_when"), "{moved}");
     }
 
     #[test]

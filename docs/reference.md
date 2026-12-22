@@ -36,7 +36,7 @@ Commit each finished step locally; never push.
 **How to apply:** after each step.
 ```
 
-A preference without `applies_when` loads in every session. One with it is situational: it stays cross-project but is not loaded at session start. The session says how many there are, `memory_search` finds them (it searches the `applies_when` line too) and shows `(when: …)` after each hit, and `memory_index` and `Index.md` list them with the same suffix. `memory_save` takes `applies_when` on a preference (an empty string clears it; omitting it keeps it) and refuses it on project and topic notes. `tidy-memory` proposes, batch by batch, which preferences to keep always-on, make situational or move to a project or topic; nothing changes until you confirm.
+A preference without `applies_when` loads in every session. One with it is situational: it stays cross-project but is not loaded at session start. The session says how many there are, `memory_search` finds them (it searches the `applies_when` line too) and shows `(when: …)` after each hit, and `memory_index` and `Index.md` list them with the same suffix. `memory_save` takes `applies_when` on a preference (an empty string clears it; omitting it keeps it) and refuses it on project and topic notes; `check` reports one on a project or topic note, or on several lines, and `memory_move` drops it when the note leaves `Preferences/`. `tidy-memory` proposes, batch by batch, which preferences to keep always-on, make situational or move to a project or topic; nothing changes until you confirm.
 
 ## Tools (MCP)
 
@@ -46,7 +46,7 @@ A preference without `applies_when` loads in every session. One with it is situa
 | `memory_read` | One note, or a sync conflict copy of one; the note by its name in the Index (`commit-rules`) or its full path. `memory_save`, `memory_move` and `memory_delete` take the same |
 | `memory_search` | Word search over preferences, the current project and all topics (every note when the folder is no known project): notes matching the most words first, rare words before common ones, and none matching under half the words when others match more |
 | `memory_save` | Create or update a note, a preference with an optional `applies_when`; the Index and a git commit follow |
-| `memory_move` | Rename or re-scope a note, rewriting every link to it; the new name in lowercase letters, digits and hyphens, like the names `memory_save` gives |
+| `memory_move` | Rename or re-scope a note, rewriting every link to it; the new name and the topic in lowercase letters, digits and hyphens, like the names `memory_save` gives; a preference moved out of `Preferences/` loses its `applies_when` |
 | `memory_delete` | Delete a note (with a reason) and unlink it everywhere, or a sync conflict copy once merged |
 | `memory_review` | For the cleanup agent: the notes to review and the problems found in the whole vault, in pages small enough for every agent ([how](architecture.md#the-cleanup-review-memory_review)) |
 
@@ -64,7 +64,7 @@ A preference without `applies_when` loads in every session. One with it is situa
 | `petit-poucet doctor` | Read-only installation report: binary and PATH, config values, vault and git identity, agent wiring and session payloads, sync conflicts and peer usage files; each problem ends with a command |
 | `petit-poucet update` | Install the latest release over the binary the install script placed, after checking its SHA-256, then run `setup` with it |
 | `petit-poucet sync [device id]` | Share the vault through the Syncthing installed on this machine; with another machine's device ID, pair with it. Lists the machines it syncs with, and this machine's own `.stignore` lines. Without Syncthing, says how to install and start it ([guide](syncthing.md)) |
-| `petit-poucet check` | Validate the vault: frontmatter, summaries and their length, scopes, links, secrets, near-duplicates, file names whose title changed, paths gone from a project's checkout, the Index and its size per session; and report the latest release |
+| `petit-poucet check` | Validate the vault: frontmatter, summaries and their length, scopes, `applies_when`, topic keys, links, secrets, near-duplicates, file names whose title changed, paths gone from a project's checkout, the Index and its size per session; and report the latest release |
 | `petit-poucet init [path]` | Create a vault (default `~/agent-memory`) and the config file |
 | `petit-poucet migrate` | Upgrade a hand-maintained vault: summaries from its old Index, full-path links, project identities, git |
 

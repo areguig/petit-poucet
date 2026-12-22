@@ -3,7 +3,7 @@ use std::fmt;
 use std::fs;
 
 use crate::config::Limits;
-use crate::note::{self, REQUIRED_TAG};
+use crate::note::{self, Place, REQUIRED_TAG};
 use crate::project::IDENTITY_FILE;
 use crate::sync_conflict::{self, Conflict};
 use crate::vault::{INDEX_FILE, PREFERENCES, PROJECTS, TOPICS, Vault};
@@ -51,6 +51,16 @@ pub fn check(vault: &Vault, limits: &Limits) -> Vec<Issue> {
     for note in &vault.notes {
         let file = format!("{}.md", note.path);
         let mut error = |message: String| issues.push(Issue::error(&file, message));
+        let place = note.place();
+        // A topic key is a scope and a link target: it must be what memory_save would write, even when the note
+        // cannot be parsed at all (#287).
+        if let Place::Topic(key) = place
+            && !note::is_slug(key)
+        {
+            error(format!(
+                "topic key `{key}` must be lowercase letters, digits and hyphens"
+            ));
+        }
         match &note.frontmatter {
             Err(e) => error(format!("frontmatter: {e}")),
             Ok(fm) => {
@@ -59,7 +69,7 @@ pub fn check(vault: &Vault, limits: &Limits) -> Vec<Issue> {
                     Some(s) if s.contains('\n') => error("summary must be one line".into()),
                     _ => {}
                 }
-                let expected_scope = note.place().scope();
+                let expected_scope = place.scope();
                 if fm.scope != expected_scope {
                     error(format!(
                         "scope is `{}`, expected `{expected_scope}`",
@@ -71,6 +81,20 @@ pub fn check(vault: &Vault, limits: &Limits) -> Vec<Issue> {
                 }
                 if !fm.tags.iter().any(|t| t == REQUIRED_TAG) {
                     error(format!("tags must include `{REQUIRED_TAG}`"));
+                }
+                // memory_save refuses both; a hand-edited or moved note can still carry them (#287).
+                if let Some(when) = fm
+                    .applies_when
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|when| !when.is_empty())
+                {
+                    if place != Place::Preferences {
+                        error("applies_when is only for preferences (scope `all repos`)".into());
+                    }
+                    if when.contains('\n') {
+                        error("applies_when must be one line".into());
+                    }
                 }
             }
         }
@@ -504,6 +528,138 @@ mod tests {
             [
                 "Preferences/b.md: warning: near-duplicate of [[Preferences/a]]: merge them if they say the same",
                 "Preferences/c.md: warning: near-duplicate of [[Preferences/a]]: merge them if they say the same",
+            ]
+        );
+    }
+
+    fn note(note_type: &str, scope: &str, title: &str, extra: &str) -> String {
+        format!(
+            "---\ntype: {note_type}\nscope: {scope}\nsummary: {title}\ncreated: 2026-12-20\ntags: [agent-memory]\n{extra}---\n\n# {title}\n\nX.\n\n**Why:** x.\n"
+        )
+    }
+
+    fn identity(folders: &str) -> String {
+        format!("---\ntype: project-identity\nfolders: [{folders}]\n---\n")
+    }
+
+    fn findings(files: &[(&str, String)]) -> Vec<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let file = tmp.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let index = index::generate(&Vault::load(tmp.path()).unwrap());
+        fs::write(tmp.path().join(INDEX_FILE), index).unwrap();
+        check(&Vault::load(tmp.path()).unwrap(), &limits())
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_topic_key_that_is_not_a_slug_is_an_error() {
+        let found = findings(&[
+            (
+                &format!("{TOPICS}/homelab/when-two-lines.md"),
+                note("reference", "homelab", "When two lines", ""),
+            ),
+            (
+                &format!("{TOPICS}/Bad Topic/when-one-line-block.md"),
+                note("reference", "Bad Topic", "When one line block", ""),
+            ),
+        ]);
+        assert_eq!(
+            found,
+            [format!(
+                "{TOPICS}/Bad Topic/when-one-line-block.md: error: topic key `Bad Topic` must be lowercase letters, digits and hyphens"
+            )]
+        );
+    }
+
+    // memory_save names a project after the repo's own folder, which may be no slug at all: such a key is not a finding (#293).
+    #[test]
+    fn a_project_key_that_is_not_a_slug_is_not_a_finding() {
+        assert_eq!(
+            findings(&[
+                (
+                    &format!("{PROJECTS}/My Project/_project.md"),
+                    identity("My Project"),
+                ),
+                (
+                    &format!("{PROJECTS}/My Project/deploy-steps.md"),
+                    note("project", "My Project", "Deploy steps", ""),
+                ),
+            ]),
+            Vec::<String>::new()
+        );
+    }
+
+    // The topic decides the scope and every link to the note; it is checked even when the note cannot be parsed.
+    #[test]
+    fn a_topic_key_is_reported_with_malformed_frontmatter() {
+        assert_eq!(
+            findings(&[(
+                &format!("{TOPICS}/Bad Topic/half-written.md"),
+                "# Half written\n\n**Why:** x.\n".to_string(),
+            )]),
+            [
+                format!("{TOPICS}/Bad Topic/half-written.md: error: frontmatter: no frontmatter"),
+                format!(
+                    "{TOPICS}/Bad Topic/half-written.md: error: topic key `Bad Topic` must be lowercase letters, digits and hyphens"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn applies_when_is_only_for_preferences_and_one_line() {
+        let found = findings(&[
+            (&format!("{PROJECTS}/app/_project.md"), identity("app")),
+            (
+                &format!("{PREFERENCES}/when-ok.md"),
+                note(
+                    "user",
+                    note::ALL_REPOS,
+                    "When ok",
+                    "applies_when: when both settings files exist\n",
+                ),
+            ),
+            (
+                &format!("{PREFERENCES}/when-one-line-block.md"),
+                note(
+                    "user",
+                    note::ALL_REPOS,
+                    "When one line block",
+                    "applies_when: |\n  when answering a question\n",
+                ),
+            ),
+            (
+                &format!("{PREFERENCES}/when-two-lines.md"),
+                note(
+                    "user",
+                    note::ALL_REPOS,
+                    "When two lines",
+                    "applies_when: |-\n  when cutting a release\n  and when answering questions\n",
+                ),
+            ),
+            (
+                &format!("{PROJECTS}/app/deploy-steps.md"),
+                note(
+                    "project",
+                    "app",
+                    "Deploy steps",
+                    "applies_when: when deploying\n",
+                ),
+            ),
+        ]);
+        assert_eq!(
+            found,
+            [
+                format!("{PREFERENCES}/when-two-lines.md: error: applies_when must be one line"),
+                format!(
+                    "{PROJECTS}/app/deploy-steps.md: error: applies_when is only for preferences (scope `all repos`)"
+                ),
             ]
         );
     }
