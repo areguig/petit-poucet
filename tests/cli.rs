@@ -44,6 +44,42 @@ notes: 20, errors: 17, warnings: 4
     );
 }
 
+// `[[ ]]` inside a code span, a fence or an indented block is not a link, whatever it looks like (#276).
+#[test]
+fn check_reads_no_link_inside_code() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    fs::create_dir_all(vault.join("Preferences")).unwrap();
+    fs::write(
+        vault.join("Preferences/bash-tests.md"),
+        concat!(
+            "---\ntype: feedback\nscope: all repos\nsummary: bash tests\ncreated: 2026-09-14\ntags: [agent-memory]\n---\n\n",
+            "# Bash tests\n\n",
+            "Use `[[ -n \"$x\" ]]` in bash, not `[ ]`.\n\n",
+            "```sh\n[[ -n \"$x\" ]]\n[[Preferences/gone#Heading|alias]]\n```\n\n",
+            "    [[Preferences/gone#Heading|alias]]\n\n",
+            "See [[Preferences/gone#Heading|alias]].\n\n",
+            "**Why:** the user said so on 2026-09-14.\n",
+            "**How to apply:** every session.\n"
+        ),
+    )
+    .unwrap();
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let check = petit_poucet(home.path())
+        .env("PETIT_POUCET_VAULT", &vault)
+        .arg("check")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(&check),
+        "Preferences/bash-tests.md: error: broken link [[Preferences/gone]]\nnotes: 1, errors: 1, warnings: 0\n"
+    );
+}
+
 #[test]
 fn check_reports_near_duplicates_by_meaning_words_in_each_note_language() {
     let home = TempDir::new().unwrap();
@@ -234,6 +270,41 @@ fn migrate_upgrades_a_hand_maintained_vault_once() {
         stdout(&migrate()).contains("0 summaries added, 0 links rewritten, 0 projects identified")
     );
     assert_eq!(git_log(&vault), "migrate: vault\n");
+}
+
+// migrate rewrites a short link to its full path and leaves a short link inside code alone (#276).
+#[test]
+fn migrate_leaves_short_links_inside_code_alone() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    copy_dir(
+        &Path::new(FIXTURE).with_file_name("legacy-vault-code"),
+        &vault,
+    );
+    let before = fs::read_to_string(vault.join("Preferences/code.md")).unwrap();
+
+    let output = petit_poucet(home.path())
+        .env("PETIT_POUCET_VAULT", &vault)
+        .arg("migrate")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "migrated {}: 2 summaries added, 1 links rewritten, 0 projects identified\n",
+            vault.display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("Preferences/code.md")).unwrap(),
+        before,
+        "a code example keeps the short name byte for byte"
+    );
+    assert!(
+        fs::read_to_string(vault.join("Preferences/prose.md"))
+            .unwrap()
+            .contains("See [[Preferences/rule]].")
+    );
 }
 
 // Stop counters go to each test's HOME, under .cache/petit-poucet/stops.

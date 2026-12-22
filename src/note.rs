@@ -1,6 +1,8 @@
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use jiff::civil::Date;
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -156,32 +158,120 @@ pub fn parse_yaml<'a, T: Deserialize<'a>>(yaml: &'a str) -> Result<T, String> {
 static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[([^\]|#]+)([#|][^\]]*)?\]\]").unwrap());
 
-pub fn links(body: &str) -> impl Iterator<Item = &str> {
-    LINK.captures_iter(body)
-        .map(|c| c.get(1).unwrap().as_str().trim())
+// A `[[wikilink]]` outside code: the bytes it spans, its target and its `#heading`/`|alias` suffix.
+struct WikiLink<'a> {
+    range: Range<usize>,
+    target: &'a str,
+    suffix: &'a str,
+}
+
+// Every `[[ ]]` of `text` that is prose: inside a code span or a code block it is an example, not a link (#276).
+fn wikilinks(text: &str) -> impl Iterator<Item = WikiLink<'_>> {
+    prose_ranges(text).into_iter().flat_map(move |prose| {
+        let offset = prose.start;
+        LINK.captures_iter(&text[prose]).map(move |captures| {
+            let whole = captures.get(0).unwrap();
+            WikiLink {
+                range: offset + whole.start()..offset + whole.end(),
+                target: captures.get(1).unwrap().as_str().trim(),
+                suffix: captures.get(2).map_or("", |m| m.as_str()),
+            }
+        })
+    })
+}
+
+// Everything the code ranges leave out: matching inside these alone keeps a `[[` opened in code from
+// swallowing the link that follows it.
+fn prose_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut code = code_ranges(text);
+    code.sort_by_key(|range| range.start);
+    let mut prose = Vec::new();
+    let mut cursor = 0;
+    for range in code {
+        if cursor < range.start {
+            prose.push(cursor..range.start);
+        }
+        cursor = cursor.max(range.end);
+    }
+    if cursor < text.len() {
+        prose.push(cursor..text.len());
+    }
+    prose
+}
+
+// Byte ranges of inline code spans and code blocks, as CommonMark sees them.
+fn code_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut open = None;
+    for (event, range) in Parser::new_ext(text, Options::empty()).into_offset_iter() {
+        match event {
+            Event::Code(_) => ranges.push(range),
+            Event::Start(Tag::CodeBlock(_)) => open = Some(range.start),
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some(start) = open.take() {
+                    ranges.push(start..range.end);
+                }
+            }
+            _ => {}
+        }
+    }
+    ranges
+}
+
+// The header and the body of a note file: a header is YAML, not Markdown, so parsing it as Markdown would
+// let it decide how the body parses (#276).
+fn split_header(text: &str) -> (&str, &str) {
+    match split_frontmatter(text) {
+        Some((_, body)) => (&text[..text.len() - body.len()], body),
+        None => ("", text),
+    }
+}
+
+// Rebuilds the body from its own bytes, replacing the ranges `replace` returns text for: never a re-render.
+fn rewrite(body: &str, replace: impl Fn(&WikiLink) -> Option<String>) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut cursor = 0;
+    for link in wikilinks(body) {
+        out.push_str(&body[cursor..link.range.start]);
+        match replace(&link) {
+            Some(text) => out.push_str(&text),
+            None => out.push_str(&body[link.range.clone()]),
+        }
+        cursor = link.range.end;
+    }
+    out.push_str(&body[cursor..]);
+    out
+}
+
+// Rewrites a note file: the header goes back exactly as it came, only the body is rewritten.
+fn rewrite_note(text: &str, replace: impl Fn(&WikiLink) -> Option<String>) -> String {
+    let (header, body) = split_header(text);
+    let mut out = String::with_capacity(text.len());
+    out.push_str(header);
+    out.push_str(&rewrite(body, replace));
+    out
+}
+
+pub fn links(text: &str) -> impl Iterator<Item = &str> {
+    let (_, body) = split_header(text);
+    wikilinks(body).map(|link| link.target)
 }
 
 // Replaces each link target for which `new_target` returns Some, keeping `#heading` and `|alias`.
-pub fn map_links(body: &str, new_target: impl Fn(&str) -> Option<String>) -> String {
-    LINK.replace_all(body, |c: &regex::Captures| match new_target(c[1].trim()) {
-        Some(target) => format!("[[{target}{}]]", c.get(2).map_or("", |m| m.as_str())),
-        None => c[0].to_string(),
+pub fn map_links(text: &str, new_target: impl Fn(&str) -> Option<String>) -> String {
+    rewrite_note(text, |link| {
+        new_target(link.target).map(|target| format!("[[{target}{}]]", link.suffix))
     })
-    .into_owned()
 }
 
-// Turns links to `target` into plain text: their alias, or `text` when they have none.
-pub fn unlink(body: &str, target: &str, text: &str) -> String {
-    LINK.replace_all(body, |c: &regex::Captures| {
-        if c[1].trim() != target {
-            return c[0].to_string();
-        }
-        match c.get(2).and_then(|m| m.as_str().split_once('|')) {
+// Turns links to `target` into plain text: their alias, or `plain` when they have none.
+pub fn unlink(text: &str, target: &str, plain: &str) -> String {
+    rewrite_note(text, |link| {
+        (link.target == target).then(|| match link.suffix.split_once('|') {
             Some((_, alias)) => alias.to_string(),
-            None => text.to_string(),
-        }
+            None => plain.to_string(),
+        })
     })
-    .into_owned()
 }
 
 #[cfg(test)]
@@ -300,5 +390,154 @@ mod tests {
             links(body).collect::<Vec<_>>(),
             ["Preferences/a", "Projects/p/b", "Projects/p/c"]
         );
+    }
+
+    // The same link in prose, a code span, a fence and an indented block (#276).
+    const CODE_AND_PROSE: &str = r#"In prose [[Preferences/old#Heading|alias]] is a link.
+
+Inline `[[Preferences/old#Heading|alias]]` is not.
+
+```sh
+[[Preferences/old#Heading|alias]]
+```
+
+    [[Preferences/old#Heading|alias]]
+
+Ends with prose [[Preferences/old]] and [[Preferences/old|plain]].
+"#;
+
+    #[test]
+    fn reports_no_link_inside_code() {
+        // The prose link on the first line, then the two the last line ends with.
+        assert_eq!(
+            links(CODE_AND_PROSE).collect::<Vec<_>>(),
+            ["Preferences/old", "Preferences/old", "Preferences/old"]
+        );
+    }
+
+    #[test]
+    fn maps_links_only_outside_code_keeping_heading_and_alias() {
+        assert_eq!(
+            map_links(CODE_AND_PROSE, |t| Some(format!("Preferences/new/{t}"))),
+            CODE_AND_PROSE
+                .replacen(
+                    "In prose [[Preferences/old#Heading|alias]]",
+                    "In prose [[Preferences/new/Preferences/old#Heading|alias]]",
+                    1
+                )
+                .replacen(
+                    "Ends with prose [[Preferences/old]] and [[Preferences/old|plain]].",
+                    "Ends with prose [[Preferences/new/Preferences/old]] and [[Preferences/new/Preferences/old|plain]].",
+                    1
+                )
+        );
+    }
+
+    #[test]
+    fn unlinks_only_outside_code_keeping_aliases() {
+        let expected = CODE_AND_PROSE
+            .replacen(
+                "In prose [[Preferences/old#Heading|alias]]",
+                "In prose alias",
+                1,
+            )
+            .replacen(
+                "Ends with prose [[Preferences/old]] and [[Preferences/old|plain]].",
+                "Ends with prose Old rules and plain.",
+                1,
+            );
+        assert_eq!(
+            unlink(CODE_AND_PROSE, "Preferences/old", "Old rules"),
+            expected
+        );
+    }
+
+    #[test]
+    fn adjacent_prose_links_are_both_rewritten() {
+        let body = "[[a]][[b]] and `[[a]]`";
+        assert_eq!(
+            map_links(body, |t| Some(format!("P/{t}"))),
+            "[[P/a]][[P/b]] and `[[a]]`"
+        );
+        assert_eq!(unlink(body, "a", "A"), "A[[b]] and `[[a]]`");
+    }
+
+    // Nothing outside the matched ranges moves: rewrites never re-render Markdown.
+    #[test]
+    fn a_rewrite_leaves_every_other_byte_alone() {
+        let body = "---\ntype: reference\n---\n\n# T\n\n[[a]] in `[[a]]` and:\n\n```\n[[a]]\n```\n";
+        let mapped = map_links(body, |t| Some(format!("P/{t}")));
+        assert_eq!(mapped, body.replacen("[[a]] in", "[[P/a]] in", 1));
+        assert_eq!(unlink(body, "a", "A"), body.replacen("[[a]] in", "A in", 1));
+    }
+
+    // A fence the parser never closed is still code.
+    // A code span that opens `[[` must not swallow the prose link after it (#276).
+    const CROSS_BOUNDARY: &str =
+        "Use `[[` then [[Preferences/old]], and `[[` again [[Preferences/old|alias]].";
+
+    #[test]
+    fn finds_the_prose_link_a_code_span_opening_a_bracket_could_swallow() {
+        assert_eq!(
+            links(CROSS_BOUNDARY).collect::<Vec<_>>(),
+            ["Preferences/old", "Preferences/old"]
+        );
+    }
+
+    #[test]
+    fn rewrites_that_prose_link_and_leaves_the_code_spans_as_they_are() {
+        assert_eq!(
+            map_links(CROSS_BOUNDARY, |t| Some(format!("Preferences/new/{t}"))),
+            CROSS_BOUNDARY
+                .replacen(
+                    "then [[Preferences/old]],",
+                    "then [[Preferences/new/Preferences/old]],",
+                    1
+                )
+                .replacen(
+                    "again [[Preferences/old|alias]].",
+                    "again [[Preferences/new/Preferences/old|alias]].",
+                    1
+                )
+        );
+        assert_eq!(
+            unlink(CROSS_BOUNDARY, "Preferences/old", "Old rules"),
+            CROSS_BOUNDARY
+                .replacen("then [[Preferences/old]],", "then Old rules,", 1)
+                .replacen("again [[Preferences/old|alias]].", "again alias.", 1)
+        );
+    }
+
+    // The header is YAML, not Markdown: parsed as Markdown its block scalar would open an HTML comment
+    // over the whole file, and the code span of the body would read as prose (#276).
+    #[test]
+    fn a_header_never_decides_how_the_body_parses() {
+        let text = concat!(
+            "---\ntype: reference\nscope: all repos\n",
+            "summary: |\n  shell samples\n\n  <!-- example\n",
+            "created: 2026-12-21\ntags: [agent-memory]\n---\n\n",
+            "# Bash tests\n\n",
+            "Use `[[Preferences/old]]` in bash.\n\n",
+            "See [[Preferences/old|the suite]].\n"
+        );
+        assert_eq!(links(text).collect::<Vec<_>>(), ["Preferences/old"]);
+        assert_eq!(
+            map_links(text, |t| Some(format!("Preferences/new/{t}"))),
+            text.replacen(
+                "See [[Preferences/old|the suite]].",
+                "See [[Preferences/new/Preferences/old|the suite]].",
+                1
+            )
+        );
+        assert_eq!(
+            unlink(text, "Preferences/old", "Old rules"),
+            text.replacen("See [[Preferences/old|the suite]].", "See the suite.", 1)
+        );
+    }
+
+    #[test]
+    fn an_unclosed_fence_is_still_code() {
+        let body = "prose [[a]]\n\n```sh\n[[a]]\n";
+        assert_eq!(links(body).collect::<Vec<_>>(), ["a"]);
     }
 }
