@@ -2043,6 +2043,304 @@ fn a_link_by_short_name_is_saved_by_full_path_and_follows_a_move() {
     );
 }
 
+// Shell syntax in inline code, a fence and an indented block is not a link: the save warning and a move
+// leave it alone, and only the prose link follows the move (#276).
+#[test]
+fn a_move_warns_about_no_broken_link_inside_code() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let note = |title: &str, fact: &str| {
+        json!({
+            "type": "reference", "scope": "all repos", "title": title,
+            "summary": format!("{title} summary"), "fact": fact,
+            "source": "test on 2026-12-21", "how_to_apply": "Test.",
+        })
+    };
+    let (is_error, text) = client.call("memory_save", note("Full suite", "Run cargo test."));
+    assert!(!is_error, "{text}");
+
+    let fact = concat!(
+        "Use `[[Preferences/full-suite#Details|the suite]]` in bash, not `[ ]`.\n\n",
+        "```sh\n[[Preferences/full-suite#Details|the suite]]\n```\n\n",
+        "    [[Preferences/full-suite#Details|the suite]]\n\n",
+        "A code span may hold a broken one, `[[Preferences/nowhere]]`, and it is not a link.\n\n",
+        "See [[Preferences/full-suite#Details|run `cargo test`]]."
+    );
+    let (is_error, reply) = client.call("memory_save", note("Bash tests", fact));
+    assert!(!is_error, "{reply}");
+    assert!(!reply.contains("broken link"), "{reply}");
+
+    let (is_error, text) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/full-suite", "new_path": "Preferences/suite-full"}),
+    );
+    assert!(!is_error, "{text}");
+    let bash_tests = std::fs::read_to_string(vault.join("Preferences/bash-tests.md")).unwrap();
+    let expected = fact.replacen(
+        "See [[Preferences/full-suite#Details|run `cargo test`]].",
+        "See [[Preferences/suite-full#Details|run `cargo test`]].",
+        1,
+    );
+    assert!(bash_tests.contains(&expected), "{bash_tests}");
+    drop(client);
+    assert!(child.wait().unwrap().success());
+
+    let check = petit_poucet(home.path())
+        .env("PETIT_POUCET_VAULT", &vault)
+        .arg("check")
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&check), "notes: 2, errors: 0, warnings: 0\n");
+}
+
+// A header is YAML, not Markdown: parsed as one its block scalar would open an HTML comment over the whole
+// file, so a move rewrites the body alone and gives every other byte back as it was (#276).
+#[test]
+fn a_move_rewrites_only_the_body_of_a_note() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let text = concat!(
+        "---\ntype: reference\nscope: all repos\n",
+        "summary: |\n  shell samples\n\n  <!-- example\n",
+        "created: 2026-12-21\ntags: [agent-memory]\n---\n\n",
+        "# Bash tests\n\n",
+        "Use `[[Preferences/old#Details|the suite]]` in bash.\n\n",
+        "See [[Preferences/old#Details|the suite]].\n\n",
+        "**Why:** test.\n**How to apply:** Test.\n"
+    );
+    std::fs::write(vault.join("Preferences/bash-tests.md"), text).unwrap();
+    std::fs::write(
+        vault.join("Preferences/old.md"),
+        "---\ntype: reference\nscope: all repos\nsummary: old\ncreated: 2026-12-21\ntags: [agent-memory]\n---\n\n# Old\n\nRun.\n\n**Why:** test.\n",
+    )
+    .unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    let (is_error, reply) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/old", "new_path": "Preferences/new"}),
+    );
+    assert!(!is_error, "{reply}");
+    let after = std::fs::read_to_string(vault.join("Preferences/bash-tests.md")).unwrap();
+    assert_ne!(after, text, "the prose link moves");
+    let expected = text.replacen(
+        "See [[Preferences/old#Details|the suite]].",
+        "See [[Preferences/new#Details|the suite]].",
+        1,
+    );
+    assert_eq!(
+        after, expected,
+        "only the prose link moves: the header and the code span stay byte for byte"
+    );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// Prose between two `---` rules opening a body is no header, and a backtick in a table cell opens no code in the
+// next row: `check`, a move and a delete see the links there, and the real header stays as it was (#276).
+#[test]
+fn links_between_two_rules_and_in_a_table_follow_a_move_and_a_delete() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let text = concat!(
+        "---\ntype: reference\nscope: all repos\nsummary:   'ruled'\ncreated: 2026-12-21\ntags: [agent-memory]\n---\n\n",
+        "---\n\nSee [[Preferences/old]].\n\n---\n\n# Ruled\n\n",
+        "| Key | Notes |\n|---|---|\n| ` | See [[Preferences/old]] |\n| ~ | Expands to `$HOME` |\n\n",
+        "**Why:** test.\n**How to apply:** Test.\n"
+    );
+    let ruled = vault.join("Preferences/ruled.md");
+    std::fs::write(&ruled, text).unwrap();
+    let check = petit_poucet(home.path())
+        .env("PETIT_POUCET_VAULT", &vault)
+        .arg("check")
+        .output()
+        .unwrap();
+    assert!(
+        stdout(&check).contains("Preferences/ruled.md: error: broken link [[Preferences/old]]"),
+        "{}",
+        stdout(&check)
+    );
+    std::fs::write(
+        vault.join("Preferences/old.md"),
+        "---\ntype: reference\nscope: all repos\nsummary: old\ncreated: 2026-12-21\ntags: [agent-memory]\n---\n\n# Old rules\n\nRun.\n",
+    )
+    .unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    let (is_error, reply) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/old", "new_path": "Preferences/new"}),
+    );
+    assert!(!is_error, "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(&ruled).unwrap(),
+        text.replace("[[Preferences/old]]", "[[Preferences/new]]")
+    );
+
+    client.call("memory_read", json!({"path": "Preferences/new"}));
+    let (is_error, reply) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/new", "reason": "test"}),
+    );
+    assert!(!is_error, "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(&ruled).unwrap(),
+        text.replace("[[Preferences/old]]", "Old rules")
+    );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// A file name or an alias may hold code, even code with `]]` in it: the link is still a link (#276).
+#[test]
+fn a_link_with_code_in_its_name_or_alias_follows_a_move() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let header = "---\ntype: reference\nscope: all repos\nsummary: s\ncreated: 2026-12-21\ntags: [agent-memory]\n---\n\n";
+    std::fs::write(
+        vault.join("Preferences/Run `cargo test`.md"),
+        format!("{header}# Run\n\nRun.\n"),
+    )
+    .unwrap();
+    let text = format!(
+        "{header}# Refers\n\nA link opens with [[ and closes with `]]`.\n\nSee [[Preferences/Run `cargo test`]] or [[Preferences/Run `cargo test`|write `]]` literally]] or [[Preferences/Run `cargo test`|the \\[[ operator]], not ``[[Preferences/Run `cargo test`]]``.\n"
+    );
+    let refers = vault.join("Preferences/refers.md");
+    std::fs::write(&refers, &text).unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    let (is_error, reply) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/Run `cargo test`", "new_path": "Preferences/run-tests"}),
+    );
+    assert!(!is_error, "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(&refers).unwrap(),
+        text.replacen(
+            "[[Preferences/Run `cargo test`",
+            "[[Preferences/run-tests",
+            3
+        )
+    );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// A note that mentions the moved and deleted note only inside code never enters the rewrite gate: no file
+// is written for it and it stays byte for byte as it was (#276).
+#[test]
+fn a_code_only_mention_survives_a_move_and_a_delete_untouched() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let note = |title: &str, fact: &str| {
+        json!({
+            "type": "reference", "scope": "all repos", "title": title,
+            "summary": format!("{title} summary"), "fact": fact,
+            "source": "test on 2026-12-21", "how_to_apply": "Test.",
+        })
+    };
+    let (is_error, text) = client.call("memory_save", note("Full suite", "Run cargo test."));
+    assert!(!is_error, "{text}");
+    let fact = concat!(
+        "Shell samples, and nothing else:\n\n",
+        "```sh\n[[Preferences/full-suite#Details|the suite]]\n```\n\n",
+        "A span holds `[[Preferences/full-suite#Details|the suite]]` too, and:\n\n",
+        "    [[Preferences/full-suite#Details|the suite]]"
+    );
+    let (is_error, reply) = client.call("memory_save", note("Shell samples", fact));
+    assert!(!is_error && !reply.contains("broken link"), "{reply}");
+    let samples = vault.join("Preferences/shell-samples.md");
+    let before = std::fs::read_to_string(&samples).unwrap();
+
+    let (is_error, reply) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/full-suite", "new_path": "Preferences/suite-full"}),
+    );
+    assert!(!is_error, "{reply}");
+    assert!(!reply.contains("links updated in"), "{reply}");
+    assert_eq!(std::fs::read_to_string(&samples).unwrap(), before);
+
+    client.call("memory_read", json!({"path": "Preferences/suite-full"}));
+    let (is_error, reply) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/suite-full", "reason": "test"}),
+    );
+    assert!(!is_error, "{reply}");
+    assert!(!reply.contains("links to it removed in"), "{reply}");
+    assert_eq!(std::fs::read_to_string(&samples).unwrap(), before);
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// A delete turns a prose link to the note into its alias and leaves code examples alone (#276).
+#[test]
+fn a_delete_keeps_the_alias_and_leaves_code_alone() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let note = |title: &str, fact: &str| {
+        format!(
+            "---\ntype: reference\nscope: all repos\nsummary: {title}\ncreated: 2026-12-21\ntags: [agent-memory]\n---\n\n# {title}\n\n{fact}\n\n**Why:** test.\n**How to apply:** Test.\n"
+        )
+    };
+    std::fs::write(
+        vault.join("Preferences/full-suite.md"),
+        note("Full suite", "Run cargo test."),
+    )
+    .unwrap();
+    let fact = concat!(
+        "See [[Preferences/full-suite#Details|the suite]] and `[[Preferences/full-suite#Details|the suite]]`.\n\n",
+        "```sh\n[[Preferences/full-suite#Details|the suite]]\n```"
+    );
+    std::fs::write(
+        vault.join("Preferences/bash-tests.md"),
+        note("Bash tests", fact),
+    )
+    .unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    client.call("memory_read", json!({"path": "Preferences/full-suite"}));
+    let (is_error, text) = client.call(
+        "memory_delete",
+        json!({"path": "Preferences/full-suite", "reason": "test"}),
+    );
+    assert!(!is_error, "{text}");
+    let unlinked = std::fs::read_to_string(vault.join("Preferences/bash-tests.md")).unwrap();
+    let expected = fact.replacen(
+        "See [[Preferences/full-suite#Details|the suite]] and",
+        "See the suite and",
+        1,
+    );
+    assert!(unlinked.contains(&expected), "{unlinked}");
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
 // A multi-word query leaves out the notes matching only one common term (#120).
 #[test]
 fn search_drops_notes_matching_under_half_the_terms() {

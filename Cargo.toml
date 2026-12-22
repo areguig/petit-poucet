@@ -13,6 +13,7 @@ dunce = "1.0.5"
 isolang = { version = "2.4.0", default-features = false }
 jiff = { version = "0.2.37", features = ["serde"] }
 petgraph = { version = "0.8.3", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13.1"
 rmcp = { version = "3.4.1", features = ["server", "transport-io", "macros"] }
 same-file = "1.0.6"
