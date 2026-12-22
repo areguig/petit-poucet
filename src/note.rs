@@ -123,6 +123,11 @@ impl<'a> Place<'a> {
     }
 }
 
+// The shape memory_save gives names and topic keys: anything else could write lines into the Index or a path outside the vault.
+pub fn is_slug(name: &str) -> bool {
+    !name.is_empty() && slug::slugify(name) == name
+}
+
 pub fn render(frontmatter: &impl Serialize, body: &str) -> Result<String, String> {
     // One line per value: folded `>-` blocks are hard to edit by hand in Obsidian.
     let mut options = serde_saphyr::SerializerOptions::default();
