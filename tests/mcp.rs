@@ -2595,3 +2595,92 @@ fn a_commit_made_before_a_stuck_post_commit_hook_counts_as_made() {
     drop(client);
     assert!(child.wait().unwrap().success());
 }
+
+// A misplaced condition arrives by hand edit or by a move: moving a preference out of Preferences drops its applies_when (#287).
+#[test]
+fn moving_a_preference_out_of_preferences_drops_its_applies_when() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    std::fs::write(
+        vault.join("Preferences/format-on-save.md"),
+        "---\ntype: reference\nscope: all repos\nsummary: format on save\ncreated: 2026-12-20\ntags: [agent-memory]\napplies_when: when editing Rust\n---\n\n# Format on save\n\nRun the formatter on save.\n\n**Why:** the diff stays about the change.\n",
+    )
+    .unwrap();
+    let (mut child, mut client, _) = start(home.path());
+
+    let (is_error, text) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/format-on-save", "new_path": "Topics/rust/format-on-save"}),
+    );
+    assert!(!is_error, "{text}");
+    let moved = std::fs::read_to_string(vault.join("Topics/rust/format-on-save.md")).unwrap();
+    assert!(
+        moved.contains("scope: rust\n") && !moved.contains("applies_when"),
+        "{moved}"
+    );
+
+    drop(client);
+    assert!(child.wait().unwrap().success());
+    let check = petit_poucet(home.path()).arg("check").output().unwrap();
+    assert!(check.status.success(), "{}", stdout(&check));
+}
+
+// A repo checked out in a folder that is no slug gives a project key that is no slug: check stays quiet and a note
+// moves in and around it (#293, the tool-created-vault regression).
+#[test]
+fn a_project_key_that_is_not_a_slug_takes_a_move_and_is_no_finding() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let repo = home.path().join("MyRepo");
+    checkout(&repo, "git@github.com:me/my-repo.git");
+    let (mut child, mut client, _) = start(home.path());
+
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "project", "project_dir": repo, "title": "Deploy steps",
+               "summary": "tag a release before deploying", "fact": "Tag a release.",
+               "source": "the user on 2026-12-20", "how_to_apply": "When deploying."}),
+    );
+    assert!(!is_error, "{saved}");
+    assert_eq!(
+        saved, "saved Projects/MyRepo/deploy-steps",
+        "the key is the repo's own folder"
+    );
+    let (is_error, saved) = client.call(
+        "memory_save",
+        json!({"type": "reference", "scope": "all repos", "title": "Editor settings",
+               "summary": "keep the editor settings in the repo", "fact": "Keep them in the repo.",
+               "source": "the user on 2026-12-20", "how_to_apply": "Always."}),
+    );
+    assert!(!is_error, "{saved}");
+
+    let (is_error, text) = client.call(
+        "memory_move",
+        json!({"path": "Preferences/editor-settings", "new_path": "Projects/MyRepo/editor-settings"}),
+    );
+    assert!(!is_error, "{text}");
+    let (is_error, text) = client.call(
+        "memory_move",
+        json!({"path": "Projects/MyRepo/deploy-steps", "new_path": "Projects/MyRepo/release-steps"}),
+    );
+    assert!(!is_error, "{text}");
+    assert!(vault.join("Projects/MyRepo/release-steps.md").is_file());
+
+    drop(client);
+    assert!(child.wait().unwrap().success());
+    let check = petit_poucet(home.path()).arg("check").output().unwrap();
+    assert!(check.status.success(), "{}", stdout(&check));
+    assert!(
+        stdout(&check).ends_with("notes: 2, errors: 0, warnings: 0\n"),
+        "{}",
+        stdout(&check)
+    );
+}
