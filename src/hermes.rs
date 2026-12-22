@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::Command;
 
@@ -16,6 +17,9 @@ const SPILL_KEY: &str = "hooks.output_spill.max_chars";
 // Hermes's own default when the config sets none.
 const DEFAULT_SPILL: u64 = 10_000;
 const APPROVE: &str = "open `hermes` once and approve petit-poucet's hook when it asks";
+// Hermes documents its options as commented-out lines, and its own template runs past serde-saphyr's
+// default of 32 buffered comment events, which would otherwise leave Hermes unwired (#280).
+const MAX_BUFFERED_COMMENT_EVENTS: usize = 4_096;
 
 #[derive(Debug, PartialEq)]
 enum Change {
@@ -26,12 +30,25 @@ enum Change {
 // Only read here: Hermes writes its own file, keeping the user's comments.
 fn read_config(dir: &Path) -> Result<Value, String> {
     let path = dir.join("config.yaml");
-    match fs::read_to_string(&path) {
-        Ok(text) if !text.trim().is_empty() => {
-            note::parse_yaml::<Value>(&text).map_err(|e| format!("{}: {e}", path.display()))
-        }
-        _ => Ok(json!({})),
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    match text.trim().is_empty() {
+        true => Ok(json!({})),
+        false => parse_config(&path, &text),
     }
+}
+
+fn parse_config(path: &Path, text: &str) -> Result<Value, String> {
+    let options = serde_saphyr::options! {
+        budget: serde_saphyr::budget! {
+            max_buffered_comment_events: MAX_BUFFERED_COMMENT_EVENTS,
+        },
+    };
+    serde_saphyr::from_str_with_options(text, options)
+        .map_err(|e| format!("{}: {}", path.display(), note::yaml_error(e)))
 }
 
 fn our_hook(exe: &Path) -> Value {
@@ -191,6 +208,77 @@ mod tests {
 
     fn limits() -> Limits {
         Config::new(PathBuf::from("/v")).limits
+    }
+
+    // Hermes documents its options as commented-out lines, and its own template holds long runs of them.
+    const COMMENT_LINES: usize = 1_500;
+
+    fn comment_run() -> String {
+        "  # a documented option Hermes ships commented out\n".repeat(COMMENT_LINES)
+    }
+
+    // A config Hermes wrote itself: the comment run sits inside `hooks`, before the nested entry.
+    fn hermes_config(exe: &Path) -> String {
+        let command = serde_json::to_string(&hook_command::argv_line(exe, EVENT, AGENT)).unwrap();
+        let server = serde_json::to_string(&exe.display().to_string()).unwrap();
+        format!(
+            "hooks:\n{}  pre_llm_call:\n    - command: /usr/bin/theirs\n    - command: {}\n      timeout: 30\n  output_spill:\n    max_chars: {}\nmcp_servers:\n  petit-poucet:\n    command: {}\n    args: [serve]\n",
+            comment_run(),
+            command,
+            context_max_chars(&limits()),
+            server,
+        )
+    }
+
+    fn write_config(dir: &Path, text: &str) {
+        fs::write(dir.join("config.yaml"), text).unwrap();
+    }
+
+    #[test]
+    fn a_long_run_of_comments_before_the_nested_hooks_entry_keeps_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = Path::new("/opt/pp/petit-poucet");
+        write_config(dir.path(), &hermes_config(exe));
+        let config = read_config(dir.path()).unwrap();
+        assert_eq!(
+            others_hooks(&config),
+            [json!({"command": "/usr/bin/theirs"})],
+            "the user's own hook survived the read"
+        );
+        assert_eq!(
+            setup_changes(&config, exe, &limits()),
+            [],
+            "nothing left to set up"
+        );
+    }
+
+    // The read stays bounded: a run past the raised limit is an error, never an empty config.
+    #[test]
+    fn a_comment_run_past_the_limit_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let comments = "  # a documented option\n".repeat(5_000);
+        write_config(
+            dir.path(),
+            &format!("hooks:\n{comments}  pre_llm_call:\n    - command: /usr/bin/theirs\n"),
+        );
+        let error = read_config(dir.path()).unwrap_err();
+        assert!(error.contains("too many consecutive comments"), "{error}");
+        assert!(!error.contains('\n'), "one line: {error}");
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_not_an_empty_config() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("config.yaml"), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(read_config(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_hermes_that_never_wrote_a_config_reads_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_config(dir.path()).unwrap(), json!({}));
+        write_config(dir.path(), "\n  \n");
+        assert_eq!(read_config(dir.path()).unwrap(), json!({}));
     }
 
     #[test]
