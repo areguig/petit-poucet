@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+const TEST_WORKFLOWS: [&str; 3] = ["ci.yml", "agents.yml", "syncthing.yml"];
+
 fn workflow(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(".github/workflows")
@@ -154,7 +156,7 @@ fn documentation_alone_skips_the_tests() {
         &["README.md", "src/main.rs"],
         &["src/main.rs", "docs/design.md"],
     ];
-    for name in ["ci.yml", "agents.yml", "syncthing.yml"] {
+    for name in TEST_WORKFLOWS {
         let workflow = workflow(name);
         for event in ["push", "pull_request"] {
             let paths = &workflow["on"][event]["paths"];
@@ -171,6 +173,61 @@ fn documentation_alone_skips_the_tests() {
             for files in code {
                 assert!(runs_for(paths, files), "{name} {event} {files:?}");
             }
+        }
+    }
+}
+
+// A pull request's branch gets its run from the pull request, not a second one from the push.
+#[test]
+fn pushes_run_the_tests_only_on_main_and_version_branches() {
+    for name in TEST_WORKFLOWS {
+        let on = &workflow(name)["on"];
+        let paths = &on["push"]["paths"];
+        assert_eq!(
+            on["push"],
+            json!({"branches": ["main", "v*"], "paths": paths}),
+            "{name}"
+        );
+        assert_eq!(on["pull_request"], json!({"paths": paths}), "{name}");
+    }
+}
+
+// The event is in the group so that a push to main and the weekly run don't cancel each other.
+#[test]
+fn a_newer_commit_cancels_the_older_test_run() {
+    for name in TEST_WORKFLOWS {
+        assert_eq!(
+            workflow(name)["concurrency"],
+            json!({
+                "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}",
+                "cancel-in-progress": true,
+            }),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_tag_release_is_never_cancelled() {
+    assert_eq!(
+        workflow("release.yml")["concurrency"],
+        json!({
+            "group": "${{ github.workflow }}-${{ github.ref }}",
+            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+        })
+    );
+}
+
+// Caches saved by pull requests would exceed GitHub's 10 GB and evict the base branches' ones.
+#[test]
+fn pull_requests_never_save_the_build_cache() {
+    for name in TEST_WORKFLOWS {
+        for job in workflow(name)["jobs"].as_object().unwrap().values() {
+            let (_, cache) = step(job, uses("Swatinem/rust-cache"));
+            assert_eq!(
+                cache["with"]["save-if"], "${{ github.event_name != 'pull_request' }}",
+                "{name}"
+            );
         }
     }
 }
