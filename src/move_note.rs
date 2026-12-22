@@ -47,10 +47,10 @@ pub fn move_note(
         _ => fs::read_to_string(&old_file).map_err(|e| e.to_string())?,
     };
     let relink =
-        |text: &str| note::map_links(text, |target| (target == old).then(|| new.to_string()));
+        |body: &str| note::map_links(body, |target| (target == old).then(|| new.to_string()));
     let new_file = vault.root.join(format!("{new}.md"));
     fs::create_dir_all(new_file.parent().unwrap()).map_err(|e| e.to_string())?;
-    write_atomic(&new_file, &relink(&text))?;
+    write_atomic(&new_file, &note::rewrite_body(&text, relink))?;
     fs::remove_file(&old_file).map_err(|e| e.to_string())?;
     let relinked = change::rewrite_links(&vault, old, relink)?;
 
@@ -196,6 +196,33 @@ mod tests {
         .unwrap();
         let after = fs::read_to_string(tmp.path().join("Preferences/commit-rule.md")).unwrap();
         assert_eq!(after, before, "same scope: no confirmation, no rewrite");
+    }
+
+    // Code examples keep the old path, prose follows the move (#276).
+    #[test]
+    fn a_move_leaves_links_inside_code_alone() {
+        let (tmp, config) = vault();
+        let body = "# Self\n\nProse [[Preferences/self#Examples|examples]] here.\n\nUse `[[ -n \"$x\" ]]` in bash, not [[Preferences/self]].\n\n```sh\n[[Preferences/self#Examples|examples]]\n```\n\n    [[Preferences/self#Examples|examples]]\n";
+        fs::write(
+            tmp.path().join("Preferences/self.md"),
+            format!(
+                "---\ntype: reference\nscope: all repos\nsummary: s\ncreated: 2026-09-24\ntags: [agent-memory]\n---\n\n{body}"
+            ),
+        )
+        .unwrap();
+        move_note(
+            &config,
+            request("Preferences/self", "Preferences/renamed"),
+            "test",
+        )
+        .unwrap();
+        let moved = fs::read_to_string(tmp.path().join("Preferences/renamed.md")).unwrap();
+        let expected = body.replacen(
+            "Prose [[Preferences/self#Examples|examples]] here.\n\nUse `[[ -n \"$x\" ]]` in bash, not [[Preferences/self]].",
+            "Prose [[Preferences/renamed#Examples|examples]] here.\n\nUse `[[ -n \"$x\" ]]` in bash, not [[Preferences/renamed]].",
+            1,
+        );
+        assert!(moved.ends_with(&expected), "{moved}");
     }
 
     #[test]

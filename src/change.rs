@@ -80,7 +80,7 @@ pub fn finish(
     Ok((vault, warning))
 }
 
-// Applies `rewrite` to every other note that links to `target`; returns the files it changed.
+// Applies `rewrite` to the body of every other note that links to `target`; returns the files it changed.
 pub fn rewrite_links(
     vault: &Vault,
     target: &str,
@@ -93,7 +93,10 @@ pub fn rewrite_links(
         }
         let file = format!("{}.md", note.path);
         let text = fs::read_to_string(vault.root.join(&file)).map_err(|e| e.to_string())?;
-        write_atomic(&vault.root.join(&file), &rewrite(&text))?;
+        write_atomic(
+            &vault.root.join(&file),
+            &note::rewrite_body(&text, &rewrite),
+        )?;
         changed.push(file);
     }
     Ok(changed)
