@@ -1,14 +1,8 @@
 use std::collections::BTreeSet;
 
-use crate::note::Note;
+use crate::{fillers, note::Note};
 
 const MAX_RESULTS: usize = 10;
-
-// Two-letter words that say nothing about a note: a query term only when it's a name like CI, DB or Go.
-const FILLERS: [&str; 20] = [
-    "am", "an", "as", "at", "be", "by", "do", "he", "if", "in", "is", "it", "me", "my", "of", "on",
-    "or", "so", "to", "we",
-];
 
 pub fn words(text: &str, min_chars: usize) -> BTreeSet<String> {
     text.to_lowercase()
@@ -29,14 +23,38 @@ fn contains(text: &str, term: &str) -> bool {
     }
 }
 
+// The all-caps words of a text (CI, DB, OMP), lower-cased for case-insensitive search.
+fn uppercase_tokens(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| {
+            word.chars().count() >= 2
+                && word.chars().any(|c| c.is_alphabetic())
+                && !word.chars().any(|c| c.is_lowercase())
+        })
+        .map(str::to_lowercase)
+        .collect()
+}
+
 // Notes matching the most terms come first, and fewer than half of them is noise unless no note matches more;
 // then rare terms beat common ones, and the title weighs most, then the summary and `applies_when`.
 pub fn search<'a>(notes: impl Iterator<Item = &'a Note>, query: &str) -> Vec<&'a Note> {
+    let notes: Vec<&'a Note> = notes.collect();
+    let stop_words = fillers::of(query);
+    let title_capitals: BTreeSet<String> = notes
+        .iter()
+        .flat_map(|note| uppercase_tokens(note.title()))
+        .collect();
+    // Capitalization alone stays a filler: a note title must use the same capitals.
+    let query_acronyms: BTreeSet<String> = uppercase_tokens(query)
+        .intersection(&title_capitals)
+        .cloned()
+        .collect();
     let terms: Vec<String> = words(query, 2)
         .into_iter()
-        .filter(|t| !FILLERS.contains(&t.as_str()))
+        .filter(|t| query_acronyms.contains(t) || !stop_words.contains(&t.as_str()))
         .collect();
     let weighed: Vec<(Vec<usize>, &Note)> = notes
+        .into_iter()
         .map(|note| {
             let title = note.title().to_lowercase();
             let summary = format!(
@@ -125,6 +143,9 @@ mod tests {
             note("a", "CI runners", "self-hosted", "x"),
             note("b", "Feedback", "reply to feedback", "x"),
             note("c", "Go version", "pin Go 1.24", "uses the DB"),
+            note("d", "CICD pipelines", "x", "x"),
+            note("e", "Golang", "x", "x"),
+            note("f", "dbt", "x", "x"),
         ];
         let found = |query: &str| -> Vec<String> {
             search(notes.iter(), query)
@@ -132,10 +153,67 @@ mod tests {
                 .map(|n| n.path.clone())
                 .collect()
         };
-        assert_eq!(found("ci"), ["a"]);
-        assert_eq!(found("DB"), ["c"], "not the db in feedback");
+        assert_eq!(found("ci"), ["a"], "not CICD");
+        assert_eq!(found("DB"), ["c"], "not dbt");
+        assert_eq!(found("Go"), ["c"], "not Golang");
+        assert_eq!(found("go"), ["c"], "not Golang");
         assert_eq!(found("how to upgrade go"), ["c"], "`to` matches nothing");
         assert!(found("to").is_empty());
+        assert!(
+            found("TO").is_empty(),
+            "no note title spells TO, so the collision is not preserved"
+        );
+    }
+
+    #[test]
+    fn language_specific_fillers_are_ignored() {
+        let found = |notes: &[Note], query: &str| -> Vec<String> {
+            search(notes.iter(), query)
+                .iter()
+                .map(|n| n.path.clone())
+                .collect()
+        };
+        let french = [
+            note("match", "Serveur", "x", "x"),
+            note("filler", "Autre", "x", "le de est sur la"),
+        ];
+        assert_eq!(
+            found(
+                &french,
+                "Le serveur de recette est mis à jour à chaque fusion sur la branche principale."
+            ),
+            ["match"]
+        );
+        let spanish = [
+            note("match", "Servidor", "x", "x"),
+            note("filler", "Outro", "x", "el de se en la"),
+        ];
+        assert_eq!(
+            found(
+                &spanish,
+                "El servidor de pruebas se actualiza en cada fusión de la rama principal."
+            ),
+            ["match"]
+        );
+    }
+
+    #[test]
+    fn an_acronym_the_query_writes_in_capitals_is_never_a_filler() {
+        let notes = [
+            note("ci", "CI runners", "x", "x"),
+            note("unrelated", "Autre", "x", "x"),
+        ];
+        let found = |query: &str| -> Vec<String> {
+            search(notes.iter(), query)
+                .iter()
+                .map(|n| n.path.clone())
+                .collect()
+        };
+        assert_eq!(
+            found("La pipeline di CI della build non passa e il deploy è lento ogni volta."),
+            ["ci"],
+            "Italian lists `ci` as a filler, but the query meant the acronym"
+        );
     }
 
     #[test]

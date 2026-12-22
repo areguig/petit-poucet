@@ -1713,6 +1713,50 @@ fn search_finds_two_letter_names_as_whole_words() {
 }
 
 #[test]
+fn search_filters_fillers_and_keeps_capitals_in_the_query_language() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    for (title, text) in [
+        ("CI runners", "CI runs on self-hosted runners"),
+        ("Appunti", "la di della non e il nel"),
+    ] {
+        client.call(
+            "memory_save",
+            json!({
+                "type": "reference", "scope": "all repos", "title": title,
+                "summary": text, "fact": text,
+                "source": "test on 2026-12-22", "how_to_apply": text,
+            }),
+        );
+    }
+    let search = |client: &mut Client, query: &str| {
+        client
+            .call(
+                "memory_search",
+                json!({"query": query, "project_dir": home.path()}),
+            )
+            .1
+    };
+    let result = search(
+        &mut client,
+        "La pipeline di CI della build non passa e il deploy è lento ogni volta.",
+    );
+    assert!(
+        result.starts_with("- [[Preferences/ci-runners]]"),
+        "{result}"
+    );
+    assert!(!result.contains("appunti"), "{result}");
+
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn a_situational_preference_stays_out_of_the_session_view_but_is_found_and_listed() {
     let home = TempDir::new().unwrap();
     let vault = home.path().join("vault");
