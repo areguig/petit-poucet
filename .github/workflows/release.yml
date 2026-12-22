@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A newer commit on a pull request replaces its run in progress; a release is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 

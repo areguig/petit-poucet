@@ -2,10 +2,16 @@ name: CI
 
 on:
   push:
+    branches: [main, "v*"]
   pull_request:
 
 permissions:
   contents: read
+
+# A newer commit on the same pull request or branch replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,7 +25,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      # Pull requests read their base branch's cache; saving their own would exceed GitHub's 10 GB.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - if: runner.os == 'Windows'

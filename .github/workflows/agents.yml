@@ -1,9 +1,10 @@
 name: Agents
 
 # Installs petit-poucet into each supported agent's real CLI and runs a session against a mock model.
-# Pushes and pull requests use the pinned versions below; the weekly run (and a manual one) uses each agent's latest release.
+# Pull requests and pushes to main or a version branch use the pinned versions below; the weekly run (and a manual one) uses each agent's latest release.
 on:
   push:
+    branches: [main, "v*"]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
@@ -11,6 +12,11 @@ on:
 
 permissions:
   contents: read
+
+# A newer commit on the same pull request or branch replaces the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -61,7 +67,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # Pull requests read their base branch's cache; saving their own would exceed GitHub's 10 GB.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo build --release
       - run: npm ci --prefix tests/agents
       - if: matrix.agent == 'omp'
