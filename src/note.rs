@@ -145,12 +145,14 @@ pub fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
 }
 
 pub fn parse_yaml<'a, T: Deserialize<'a>>(yaml: &'a str) -> Result<T, String> {
-    // serde-saphyr renders a multi-line snippet; the first line holds the message.
-    serde_saphyr::from_str(yaml).map_err(|e| {
-        let text = e.to_string();
-        let first = text.lines().next().unwrap_or_default();
-        first.strip_prefix("error: ").unwrap_or(first).to_string()
-    })
+    serde_saphyr::from_str(yaml).map_err(yaml_error)
+}
+
+// serde-saphyr renders a multi-line snippet; the first line holds the message.
+pub fn yaml_error(error: serde_saphyr::Error) -> String {
+    let text = error.to_string();
+    let first = text.lines().next().unwrap_or_default();
+    first.strip_prefix("error: ").unwrap_or(first).to_string()
 }
 
 static LINK: LazyLock<Regex> =

@@ -1293,6 +1293,37 @@ fn setup_check_fails_until_every_agent_found_is_set_up() {
     assert!(out.ends_with("GitHub Copilot skills: installed\n"), "{out}");
 }
 
+// Hermes's own template documents options as long runs of commented-out lines; setup and setup --check
+// must read such a config, not fail it (#280).
+#[test]
+fn setup_check_reads_a_hermes_config_with_a_long_run_of_comments() {
+    let home = TempDir::new().unwrap();
+    setup(home.path(), &[]);
+    let exe = env!("CARGO_BIN_EXE_petit-poucet");
+    let command = if cfg!(windows) {
+        format!("\"{exe}\" hook session-start --agent hermes")
+    } else {
+        shlex::try_join([exe, "hook", "session-start", "--agent", "hermes"]).unwrap()
+    };
+    let command = serde_json::to_string(&command).unwrap();
+    let server = serde_json::to_string(exe).unwrap();
+    let comments = "  # a documented option Hermes ships commented out\n".repeat(1_500);
+    let config = if cfg!(windows) {
+        "AppData/Local/hermes/config.yaml"
+    } else {
+        ".hermes/config.yaml"
+    };
+    write(
+        home.path(),
+        config,
+        &format!(
+            "hooks:\n{comments}  pre_llm_call:\n    - command: /usr/bin/theirs\n    - command: {command}\n      timeout: 30\n  output_spill:\n    max_chars: 8000\nmcp_servers:\n  petit-poucet:\n    command: {server}\n    args: [serve]\n"
+        ),
+    );
+    let (_, out) = setup(home.path(), &["--check"]);
+    assert!(out.contains("Hermes Agent: set up\n"), "{out}");
+}
+
 #[test]
 fn setup_for_one_agent_and_uninstall_keep_the_vault() {
     let home = TempDir::new().unwrap();
