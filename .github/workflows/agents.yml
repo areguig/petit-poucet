@@ -4,7 +4,15 @@ name: Agents
 # Pushes and pull requests use the pinned versions below; the weekly run (and a manual one) uses each agent's latest release.
 on:
   push:
+    # Not for documentation alone.
+    paths: &code
+      - "**"
+      - "!README.md"
+      - "!CONTRIBUTING.md"
+      - "!docs/**"
+      - "!site/**"
   pull_request:
+    paths: *code
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:

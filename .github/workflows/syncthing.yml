@@ -3,7 +3,15 @@ name: Syncthing
 # Two real Syncthing instances share one vault on each OS (#81).
 on:
   push:
+    # Not for documentation alone.
+    paths: &code
+      - "**"
+      - "!README.md"
+      - "!CONTRIBUTING.md"
+      - "!docs/**"
+      - "!site/**"
   pull_request:
+    paths: *code
 
 permissions:
   contents: read
