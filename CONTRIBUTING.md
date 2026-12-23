@@ -4,7 +4,7 @@ How the code is built, tested and released. The working rules for agents and con
 
 ## Branches
 
-`main` is what users get (the install script and the site come from it): it only ever holds released versions. Each version is built on its own branch cut from `main` after the previous release (e.g. `v0.3`): pull requests for that version target it. Documentation-only changes (README, `site/`, `docs/`) go to `main` directly, as long as they describe the released version.
+`main` is what users get (the install script and the site come from it): it only ever holds released versions. Each version is built on its own branch cut from `main` after the previous release (e.g. `v0.3`): pull requests for that version target it. Documentation-only changes (README, `site/`, `docs/`) go to `main` directly, as long as they describe the released version. They start no tests, except `site/install.md` and `docs/releases/`, which `cargo test` reads.
 
 ## Building and testing
 

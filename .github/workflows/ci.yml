@@ -2,7 +2,17 @@ name: CI
 
 on:
   push:
+    # Not for documentation alone, except the pages the tests read.
+    paths: &code
+      - "**"
+      - "!README.md"
+      - "!CONTRIBUTING.md"
+      - "!docs/**"
+      - "!site/**"
+      - "docs/releases/**"
+      - "site/install.md"
   pull_request:
+    paths: *code
 
 permissions:
   contents: read
