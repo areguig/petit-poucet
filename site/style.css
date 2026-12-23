@@ -73,6 +73,8 @@ em.accent, .accent { font-family: var(--serif); font-style: italic; font-weight:
 .nav .shell { display: flex; align-items: center; gap: 24px; height: 60px; }
 .brand { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 14px; color: var(--bone); text-decoration: none; }
 .brand img { width: 26px; height: 26px; }
+.hacklee { margin-left: -12px; background: #ffb547; color: #0b0c0e; font: 700 12px/1.6 var(--mono); letter-spacing: 0; padding: 1px 8px; text-decoration: none; }
+.hacklee:hover { background: #ffc76e; }
 .nav ul { display: flex; gap: 20px; margin: 0 0 0 auto; padding: 0; list-style: none; font-size: 14px; }
 .nav ul a { color: var(--bone-dim); text-decoration: none; }
 .nav ul a:hover { color: var(--bone); }
