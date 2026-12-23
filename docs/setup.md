@@ -5,7 +5,7 @@
 Paste this into your agent:
 
 ```text
-Install petit-poucet for me: follow https://areguig.github.io/petit-poucet/install.md
+Install petit-poucet for me: follow https://petit-poucet.hacklee.dev/install.md
 ```
 
 [The guide](../site/install.md) walks the agent through installing or updating, `setup`, the check, and what to tell you.

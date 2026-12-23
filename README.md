@@ -31,7 +31,7 @@ How it compares with the agents' own memory: [comparison](docs/comparison.md).
 Ask your agent. Paste this into Claude Code, Codex, Copilot or any agent with a shell:
 
 ```text
-Install petit-poucet for me: follow https://areguig.github.io/petit-poucet/install.md
+Install petit-poucet for me: follow https://petit-poucet.hacklee.dev/install.md
 ```
 
 [The guide](site/install.md) tells it what to run, how to check, and what to tell you: which agents to restart. It also updates an older install.
