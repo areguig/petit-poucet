@@ -104,3 +104,73 @@ fn pull_requests_package_and_only_tags_publish() {
     });
     assert!(downloaded_at < published_at);
 }
+
+// GitHub's path filters, for the forms these workflows use: the last pattern that matches a file decides,
+// and one file that counts is enough to run.
+fn runs_for(paths: &Value, files: &[&str]) -> bool {
+    let matches = |pattern: &str, file: &str| match pattern.strip_suffix("**") {
+        Some(folder) => {
+            assert!(folder.is_empty() || folder.ends_with('/'), "{pattern}");
+            assert!(!folder.contains(['*', '?', '[']), "{pattern}");
+            file.starts_with(folder)
+        }
+        None => {
+            assert!(!pattern.contains(['*', '?', '[']), "{pattern}");
+            file == pattern
+        }
+    };
+    files.iter().any(|file| {
+        paths
+            .as_array()
+            .expect("a paths filter")
+            .iter()
+            .map(|pattern| pattern.as_str().unwrap())
+            .fold(false, |counts, pattern| match pattern.strip_prefix('!') {
+                Some(excluded) => counts && !matches(excluded, file),
+                None => counts || matches(pattern, file),
+            })
+    })
+}
+
+// Documentation alone runs nothing, except the pages CI's own tests read.
+#[test]
+fn documentation_alone_skips_the_tests() {
+    let docs: &[&[&str]] = &[
+        &["README.md"],
+        &["CONTRIBUTING.md"],
+        &["docs/design.md"],
+        &["site/index.html"],
+        &["README.md", "docs/a/b.md", "site/img/a.png"],
+    ];
+    let read_by_ci: &[&[&str]] = &[
+        &["site/install.md"],
+        &["docs/releases/v1.0.0.md"],
+        &["README.md", "site/install.md"],
+    ];
+    let code: &[&[&str]] = &[
+        &["src/main.rs"],
+        &["Cargo.lock"],
+        &[".github/workflows/ci.yml"],
+        &["README.md", "src/main.rs"],
+        &["src/main.rs", "docs/design.md"],
+    ];
+    for name in ["ci.yml", "agents.yml", "syncthing.yml"] {
+        let workflow = workflow(name);
+        for event in ["push", "pull_request"] {
+            let paths = &workflow["on"][event]["paths"];
+            for files in docs {
+                assert!(!runs_for(paths, files), "{name} {event} {files:?}");
+            }
+            for files in read_by_ci {
+                assert_eq!(
+                    runs_for(paths, files),
+                    name == "ci.yml",
+                    "{name} {event} {files:?}"
+                );
+            }
+            for files in code {
+                assert!(runs_for(paths, files), "{name} {event} {files:?}");
+            }
+        }
+    }
+}
