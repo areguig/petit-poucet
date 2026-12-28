@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "petit-poucet",
+  "revision": 1,
+  "title": "petit-poucet",
+  "summary": "What your agents read and save in their shared memory, with a warning for sync conflicts and overdue cleanups.",
+  "details": "Reads your petit-poucet vault on this Mac: file dates, read counts and the name of the latest note, never a note's text. Changes nothing and sends nothing.",
+  "icon": "brain",
+  "category": "Agents",
+  "every": 60,
+  "timeout": 20,
+  "script": "run.js",
+  "params": [
+    { "name": "title", "summary": "widget title", "kind": "text", "default": "petit-poucet" },
+    { "name": "vault", "summary": "vault folder; empty for the one petit-poucet uses", "kind": "text", "default": "" }
+  ]
+}

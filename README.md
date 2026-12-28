@@ -73,6 +73,16 @@ At the start of every session, the agent gets your rules and an Index of what ap
 
 Share one memory between your machines with [Syncthing](https://syncthing.net), peer to peer and without a cloud: install it, then pair the machines with `petit-poucet sync`, one command on each side. Step by step: [several machines](docs/syncthing.md).
 
+## In your Mac's menu bar
+
+A widget for [Ekiben](https://github.com/areguig/ekiben) shows how many notes your agents read today, what changed lately, and warns about sync conflicts and overdue cleanups. Paste this into your agent:
+
+```text
+Add the petit-poucet widget to my menu bar: follow https://petit-poucet.hacklee.dev/ekiben.md
+```
+
+[The guide](site/ekiben.md) tells it what to do. The widget [reads your vault](ekiben/run.js), changes nothing and sends nothing. Needs Apple silicon and macOS 15 or later.
+
 ## Learn more
 
 - [Install and set up](docs/setup.md): agents, settings, Obsidian, migrating
