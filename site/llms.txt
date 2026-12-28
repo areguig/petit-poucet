@@ -13,6 +13,7 @@
 ## Docs
 
 - [Install guide for agents](https://petit-poucet.hacklee.dev/install.md): install or update, set up, check, what to tell the user
+- [Menu bar widget guide for agents](https://petit-poucet.hacklee.dev/ekiben.md): add the petit-poucet widget to Ekiben on a Mac
 - [How it works](https://petit-poucet.hacklee.dev/how-it-works.html): a session step by step, the note format, the checks, the cleanup review, the settings
 - [Install and set up](https://github.com/areguig/petit-poucet/blob/main/docs/setup.md): install options, what `setup` writes for each agent, settings, Obsidian, migrating
 - [Several machines](https://github.com/areguig/petit-poucet/blob/main/docs/syncthing.md): sharing the vault through Syncthing, conflicts, what syncs
