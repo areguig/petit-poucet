@@ -1,7 +1,9 @@
 mod common;
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{FIXTURE, copy_dir, git_log, petit_poucet, stdout};
 use tempfile::TempDir;
@@ -377,6 +379,170 @@ fn migrate_leaves_short_links_inside_code_alone() {
             .unwrap()
             .contains("See [[Preferences/rule]].")
     );
+}
+
+#[test]
+fn init_waits_for_the_vault_lock_before_loading_notes() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    let prefs = vault.join("Preferences");
+    fs::create_dir_all(&prefs).unwrap();
+    let tea = prefs.join("tea.md");
+    fs::write(
+        &tea,
+        preference("Tea", "summary: Old tea\n", "Steep the leaves."),
+    )
+    .unwrap();
+    let mut init = petit_poucet(home.path());
+    init.arg("init").arg(&vault);
+
+    rebuild_index_under_contention(init, &vault, "# Sentinel\n", || {
+        fs::write(
+            &tea,
+            preference("Tea", "summary: Fresh tea\n", "Steep the leaves."),
+        )
+        .unwrap();
+        fs::write(
+            prefs.join("bread.md"),
+            preference("Bread", "summary: Fresh bread\n", "Toast the slices."),
+        )
+        .unwrap();
+    });
+
+    assert_rebuilt_index(home.path(), &vault);
+}
+
+#[test]
+fn migrate_waits_for_the_vault_lock_before_loading_the_index_and_notes() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    let prefs = vault.join("Preferences");
+    fs::create_dir_all(&prefs).unwrap();
+    let tea = prefs.join("tea.md");
+    let original = preference("Tea", "", "Discard the leaves.");
+    fs::write(&tea, &original).unwrap();
+    let mut migrate = petit_poucet(home.path());
+    migrate.env("PETIT_POUCET_VAULT", &vault).arg("migrate");
+
+    rebuild_index_under_contention(
+        migrate,
+        &vault,
+        "# Sentinel\n\n- [[Preferences/tea]] — Old tea\n",
+        || {
+            assert_eq!(fs::read_to_string(&tea).unwrap(), original);
+            fs::write(&tea, preference("Tea", "", "Steep the leaves.")).unwrap();
+            fs::write(
+                prefs.join("bread.md"),
+                preference("Bread", "", "Toast the slices."),
+            )
+            .unwrap();
+            fs::write(
+                vault.join("Index.md"),
+                "- [[Preferences/bread]] — Fresh bread\n- [[Preferences/tea]] — Fresh tea\n",
+            )
+            .unwrap();
+        },
+    );
+
+    let migrated = fs::read_to_string(&tea).unwrap();
+    assert!(migrated.contains("Steep the leaves."), "{migrated}");
+    assert_rebuilt_index(home.path(), &vault);
+}
+
+#[test]
+fn migrate_fails_on_a_missing_vault_without_creating_it() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("missing-vault");
+
+    let output = petit_poucet(home.path())
+        .env("PETIT_POUCET_VAULT", &vault)
+        .arg("migrate")
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("vault not found"));
+    assert!(!vault.exists());
+}
+
+fn preference(title: &str, summary_line: &str, body: &str) -> String {
+    format!(
+        "---\ntype: user\nscope: all repos\n{summary_line}created: 2026-12-31\ntags: [agent-memory]\n---\n\n# {title}\n\n{body}\n\n**Why:** synthetic fixture.\n"
+    )
+}
+
+fn rebuild_index_under_contention(
+    mut command: assert_cmd::Command,
+    vault: &Path,
+    sentinel: &str,
+    change_fixture: impl FnOnce(),
+) {
+    let index = vault.join("Index.md");
+    let state = vault.join(".petit-poucet");
+    fs::create_dir(&state).unwrap();
+    fs::write(&index, sentinel).unwrap();
+
+    thread::scope(|scope| {
+        let held = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(state.join("lock"))
+            .unwrap();
+        held.lock().unwrap();
+        let running =
+            scope.spawn(move || command.timeout(Duration::from_secs(30)).output().unwrap());
+
+        // Creating the state ignore file shows the child reached the lock path, even on a slow runner.
+        let lock_started = state.join(".gitignore");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !lock_started.is_file() && !running.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fs::read_to_string(&index).unwrap(), sentinel);
+        assert!(
+            lock_started.is_file(),
+            "the command never reached the vault lock"
+        );
+        thread::sleep(Duration::from_millis(150));
+        assert!(
+            !running.is_finished(),
+            "the command returned while the vault was locked"
+        );
+        assert_eq!(fs::read_to_string(&index).unwrap(), sentinel);
+
+        change_fixture();
+        drop(held);
+        let output = running.join().unwrap();
+        assert!(
+            output.status.success(),
+            "command exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    });
+}
+
+fn assert_rebuilt_index(home: &Path, vault: &Path) {
+    let index = fs::read_to_string(vault.join("Index.md")).unwrap();
+    assert_eq!(
+        index
+            .lines()
+            .filter(|line| line.starts_with("- [["))
+            .collect::<Vec<_>>(),
+        [
+            "- [[Preferences/bread]] — Fresh bread",
+            "- [[Preferences/tea]] — Fresh tea",
+        ]
+    );
+    assert!(!index.contains("Sentinel"));
+    let check = petit_poucet(home)
+        .env("PETIT_POUCET_VAULT", vault)
+        .arg("check")
+        .timeout(Duration::from_secs(10))
+        .output()
+        .unwrap();
+    assert!(check.status.success());
+    assert_eq!(stdout(&check), "notes: 2, errors: 0, warnings: 0\n");
 }
 
 // Stop counters go to each test's HOME, under .cache/petit-poucet/stops.

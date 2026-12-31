@@ -9,7 +9,7 @@ use crate::init::ensure_vault_files;
 use crate::note;
 use crate::project::{self, IDENTITY_FILE};
 use crate::vault::{INDEX_FILE, PROJECTS, Vault, write_atomic};
-use crate::{git, index};
+use crate::{git, index, lock};
 
 static INDEX_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^- \[\[([^\]]+)\]\] — (.+)$").unwrap());
@@ -17,6 +17,10 @@ static INDEX_LINE: LazyLock<Regex> =
 // Upgrades a hand-maintained vault: summaries come from the old Index, short links become full paths.
 pub fn migrate(config: &Config) -> Result<String, String> {
     let root = &config.vault;
+    if !root.is_dir() {
+        return Err(format!("vault not found: {}", root.display()));
+    }
+    let _lock = lock::vault(root)?;
     let old_index = fs::read_to_string(root.join(INDEX_FILE)).unwrap_or_default();
     let summaries: HashMap<&str, &str> = INDEX_LINE
         .captures_iter(&old_index)
