@@ -85,7 +85,7 @@ In the next session, once memory is loaded:
 
 - Don't edit agents' config files by hand: `setup` keeps your user's own entries and its backups consistent.
 - Don't create or edit notes in `~/agent-memory` by hand: once you restart, use the `memory_*` tools, which check each note and commit it.
-- Don't store secrets in memory: they're refused anyway.
+- Don't store secrets in memory: common formats are refused, but not every secret is caught.
 - Don't push the vault anywhere: it's your user's private memory.
 
 ## Uninstall
