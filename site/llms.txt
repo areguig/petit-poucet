@@ -6,7 +6,7 @@
 - Install: `curl -fsSL https://raw.githubusercontent.com/areguig/petit-poucet/main/install.sh | sh` (macOS, Linux) or `irm https://raw.githubusercontent.com/areguig/petit-poucet/main/install.ps1 | iex` (Windows), then `petit-poucet setup`, which wires every agent it finds: MCP server, session-start and stop hooks, skills. When `~/.local/bin` isn't on PATH, the script prints the full path to use.
 - Update: `petit-poucet update` checks and installs the latest release, then runs `setup` again; agents pick it up when restarted.
 - Memory is loaded by a session-start hook, not left to the model to look up; any other MCP client can use the tools.
-- Notes are saved on purpose, one fact each with its source; rules the user stated change only with their confirmation; secrets are refused.
+- Notes are saved on purpose, one fact each with its source; rules the user stated change only with their confirmation; known secret formats are refused.
 - The vault is plain Markdown (Obsidian-compatible) and a local git repository, never pushed.
 - Several machines share one vault through Syncthing, peer to peer: `petit-poucet sync` pairs them; a project is matched on each machine by its git remote, wherever it's checked out; petit-poucet never runs a cloud service.
 
