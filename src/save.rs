@@ -754,15 +754,8 @@ mod tests {
         let repo = tmp.path().join("my-repo");
         fs::create_dir(&repo).unwrap();
         git::init(&repo).unwrap();
-        std::process::Command::new("git")
-            .args([
-                "-C",
-                repo.to_str().unwrap(),
-                "remote",
-                "add",
-                "origin",
-                "git@github.com:me/my-repo.git",
-            ])
+        git::git_command(&repo)
+            .args(["remote", "add", "origin", "git@github.com:me/my-repo.git"])
             .status()
             .unwrap();
 
@@ -806,15 +799,8 @@ mod tests {
             let repo = tmp.path().join(parent).join("api");
             fs::create_dir_all(&repo).unwrap();
             git::init(&repo).unwrap();
-            std::process::Command::new("git")
-                .args([
-                    "-C",
-                    repo.to_str().unwrap(),
-                    "remote",
-                    "add",
-                    "origin",
-                    remote,
-                ])
+            git::git_command(&repo)
+                .args(["remote", "add", "origin", remote])
                 .status()
                 .unwrap();
             repo

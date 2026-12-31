@@ -83,12 +83,7 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             &["rev-parse", "HEAD"][..],
             &["--no-optional-locks", "status", "--porcelain"],
         ] {
-            let output = Command::new("git")
-                .arg("-C")
-                .arg(&vault)
-                .args(args)
-                .output()
-                .unwrap();
+            let output = common::git_command(&vault).args(args).output().unwrap();
             let name = format!("git {}", args.join(" "));
             assert!(
                 output.status.success(),
@@ -114,9 +109,7 @@ fn the_snapshot_ignores_git_maintenance_but_not_a_change_to_the_vault() {
     fs::write(&note, "x").unwrap();
     assert_ne!(snapshot(install.home.path()), before, "an untracked note");
     let git = |args: &[&str]| {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(install.vault())
+        let status = common::git_command(&install.vault())
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
             .args(args)
             .status()

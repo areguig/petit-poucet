@@ -241,15 +241,8 @@ mod tests {
         let dir = parent.join(name);
         fs::create_dir_all(&dir).unwrap();
         git::init(&dir).unwrap();
-        std::process::Command::new("git")
-            .args([
-                "-C",
-                dir.to_str().unwrap(),
-                "remote",
-                "add",
-                "origin",
-                remote,
-            ])
+        git::git_command(&dir)
+            .args(["remote", "add", "origin", remote])
             .status()
             .unwrap();
         dir
