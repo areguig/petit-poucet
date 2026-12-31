@@ -1,0 +1,27 @@
+{
+  "worktree": {
+    "setup": "cargo fetch --locked"
+  },
+  "scripts": {
+    "check": {
+      "command": "cargo fmt --check && cargo clippy --all-targets -- -D warnings"
+    },
+    "test": {
+      "command": "cargo test --no-fail-fast"
+    },
+    "build": {
+      "command": "cargo build --release"
+    }
+  },
+  "metadataGeneration": {
+    "branchName": {
+      "instructions": "Use fix/, feat/, docs/, ci/ or test/, then the issue number when there is one, then a few words: fix/276-markdown-code-links."
+    },
+    "commitMessage": {
+      "instructions": "Conventional style (fix: …, feat: …), one or two lines. No attribution and no Co-Authored-By trailer."
+    },
+    "pullRequest": {
+      "instructions": "Conventional title. Say what changes for the user, how it was tested, and Closes #… for its issue. No attribution footer and no session link."
+    }
+  }
+}
