@@ -3,8 +3,11 @@
     "setup": "cargo fetch --locked"
   },
   "scripts": {
-    "check": {
-      "command": "cargo fmt --check && cargo clippy --all-targets -- -D warnings"
+    "format": {
+      "command": "cargo fmt --check"
+    },
+    "clippy": {
+      "command": "cargo clippy --all-targets -- -D warnings"
     },
     "test": {
       "command": "cargo test --no-fail-fast"
