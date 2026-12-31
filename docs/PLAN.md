@@ -309,6 +309,7 @@ Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, 
 ### 0.9.1: maintenance fixes
 
 - Git commands for the vault and project checkouts discard repository-specific environment inherited from Git hooks. Session-start coverage exercises inherited Git directory, work tree and index overrides.
+- #288 `init` and `migrate` take the vault writer lock before reading notes or the old Index and hold it through the index write. End-to-end CLI tests verify that both commands use changes made by another lock holder.
 
 ### Later, only when needed
 - Homebrew tap and `cargo install`, once the install script has users.
