@@ -74,7 +74,8 @@ Each installed agent gets a preview for the current folder: UTF-8 text bytes aga
 
 ## Rules enforced in code
 
-- A note has a valid type, a one-line summary, a source and the `agent-memory` tag; secrets (tokens, keys, passwords) are refused.
+- A note has a valid type, a one-line summary, a source and the `agent-memory` tag.
+- Saves refuse known secret formats and values that look opaque after a credential label, not every possible secret. Secrets belong in a password or secret manager: save only the item name or a file path. `check` uses the same detector on current notes.
 - Changing, moving or deleting a rule you stated (`feedback`) needs your confirmation.
 - An agent can only update or delete a note it has read in its current version: an edit you made in Obsidian meanwhile is never overwritten.
 - `Index.md` is generated from the notes, so it never lists a missing note or misses one.
