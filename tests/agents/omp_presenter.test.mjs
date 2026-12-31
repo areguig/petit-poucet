@@ -42,6 +42,62 @@ test("calls through an xd:// path count as memory work", () => {
   });
 });
 
+const bash = (command, ran, text = "") =>
+  toolCall("bash", {
+    args: { command },
+    result: { content: [{ type: "text", text }], details: { toolCommands: ran.map(([tool, mode = "execute", exitCode = 0]) => ({ tool: `mcp__petit_poucet_${tool}`, mode, exitCode })) } },
+  });
+
+test("memory lookups and --help run through bash are hidden", () => {
+  const search = `mcp__petit_poucet_memory_search --query 'a; b | c' --project-dir "/tmp/x"`;
+  assert.strictEqual(present(bash(search, [["memory_search"]])), "hidden");
+  const lines = "mcp__petit_poucet_memory_index \\\n  --page 2\nmcp__petit_poucet_memory_read --path x && mcp__petit_poucet_memory_review | mcp__petit_poucet_memory_search -";
+  assert.strictEqual(present(bash(lines, [["memory_index"], ["memory_read"], ["memory_review"], ["memory_search"]])), "hidden");
+  assert.strictEqual(present(bash("mcp__petit_poucet_memory_save --help", [["memory_save", "help"]])), "hidden");
+});
+
+test("a memory change run through bash is one row", () => {
+  const saved = bash("mcp__petit_poucet_memory_save --title x", [["memory_save"]], "saved Preferences/x\nwarning: long");
+  assert.deepStrictEqual(present(saved), { compact: { label: "memory: saved Preferences/x" } });
+  const running = toolCall("bash", { args: { command: "mcp__petit_poucet_memory_move a b" }, isPartial: true });
+  assert.deepStrictEqual(present(running), { compact: { label: "memory: memory_move" } });
+  // The output starts with the search's reply, not the save's.
+  const both = bash("mcp__petit_poucet_memory_search --query x && mcp__petit_poucet_memory_save --title x", [["memory_search"], ["memory_save"]], "no match");
+  assert.deepStrictEqual(present(both), { compact: { label: "memory: memory_save" } });
+});
+
+const failingSave = "mcp__petit_poucet_memory_save --title x";
+const lookup = "mcp__petit_poucet_memory_search --query x";
+
+test("a failed bash save followed by a search keeps the full card", () => {
+  assert.strictEqual(present(bash(`${failingSave}; ${lookup}`, [["memory_save", "execute", 1], ["memory_search"]])), undefined);
+});
+
+test("a failed bash save that stops the line keeps the full card", () => {
+  // The search never ran, so only the save is recorded.
+  assert.strictEqual(present(bash(`${failingSave} && ${lookup}`, [["memory_save", "execute", 1]])), undefined);
+});
+
+test("a failed bash lookup among several keeps the full card", () => {
+  assert.strictEqual(present(bash(`${lookup}; ${lookup}`, [["memory_search", "execute", 1], ["memory_search"]])), undefined);
+});
+
+test("a single failed bash save is one row with its error", () => {
+  const failed = bash(failingSave, [["memory_save", "execute", 1]], "error: title is required");
+  assert.deepStrictEqual(present(failed), { compact: { label: "memory: error: title is required" } });
+});
+
+test("a bash call that may run anything else stays in full", () => {
+  // omp records only the tool commands of a block, so its list doesn't show the other programs.
+  const search = "mcp__petit_poucet_memory_search --query x";
+  for (const rest of ["; printf hi", "\nprintf hi", " && ls", " | head", " > out", " & ls", ' --query "$(ls)"', " --query `ls`", " # note\nls"]) {
+    assert.strictEqual(present(bash(search + rest, [["memory_search"]])), undefined, rest);
+  }
+  assert.strictEqual(present(bash(`A=1 ${search}`, [["memory_search"]])), undefined);
+  // Nothing recorded: the line never ran as tool commands, e.g. it was refused.
+  assert.strictEqual(present(bash(search, [])), undefined);
+});
+
 test("everything else is left to omp", () => {
   assert.strictEqual(present(toolCall("bash", { args: { command: "ls" } })), undefined);
   assert.strictEqual(present(toolCall("write", { args: { path: "src/main.rs" } })), undefined);

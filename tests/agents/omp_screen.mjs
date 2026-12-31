@@ -1,14 +1,15 @@
 // Drives interactive omp in a terminal against the mock model through three turns and the memory check after them,
-// then checks what the user sees: the last answer still on screen, the save as one compact row, no lookup drawn (#260).
-// Usage: node omp_screen.mjs <calls log>, with the mock model started with CHECK_SEARCH_TOOL, ANSWER and CHECK_DONE.
+// then checks what the user sees: the save as one compact row (#260), and either the last answer still on screen with no
+// lookup drawn, or, with SHELL_OUTPUT set to what a block mixing a lookup and a shell command prints, that output (#281).
+// Usage: node omp_screen.mjs <calls log> <saved note>, with the mock model started with CHECK_SEARCH_TOOL, ANSWER and CHECK_DONE.
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pty from "@lydell/node-pty";
 import xterm from "@xterm/headless";
 
-const [calls] = process.argv.slice(2);
-const { ANSWER, CHECK_DONE } = process.env;
+const [calls, note] = process.argv.slice(2);
+const { ANSWER, CHECK_DONE, SHELL_OUTPUT } = process.env;
 // A common terminal size: the memory work drawn in full doesn't fit below the answer.
 const [cols, rows] = [100, 24];
 // Reading the buffer back is a "proposed" API.
@@ -55,11 +56,16 @@ await sleep(1500);
 const all = everything().split("\n");
 const check = all.slice(all.findLastIndex((line) => line.trim() === ANSWER));
 const rowsOf = (pattern) => check.filter((line) => pattern.test(line));
-if (count(visible(), ANSWER) === 0) fail("the answer scrolled out of view under the memory check");
-if (rowsOf(/memory: saved Preferences\/screen-probe\s*$/).length !== 1) fail("the save isn't one compact row");
+if (rowsOf(new RegExp(`memory: saved Preferences/${note}\\s*$`)).length !== 1) fail("the save isn't one compact row");
 // Drawn in full, a call shows as "petit-poucet/memory_search" and its result below.
-const drawn = rowsOf(/memory_/);
+const drawn = rowsOf(SHELL_OUTPUT ? /memory_save/ : /memory_/);
 if (drawn.length > 0) fail(`memory work drawn in full:\n${drawn.join("\n")}`);
-console.log("omp screen: answer in view, save in one row, lookup hidden");
+if (SHELL_OUTPUT) {
+  if (!check.some((line) => line.includes(SHELL_OUTPUT))) fail("the shell output of the mixed block isn't drawn");
+  console.log("omp screen: mixed bash block in full, bash save in one row");
+} else {
+  if (count(visible(), ANSWER) === 0) fail("the answer scrolled out of view under the memory check");
+  console.log("omp screen: answer in view, save in one row, lookup hidden");
+}
 omp.kill();
 process.exit(0);
