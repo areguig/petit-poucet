@@ -306,6 +306,10 @@ Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, 
 - Bugs left open: #231, #234. The other bugs listed open (#169, #171, #173–#177, #179–#181, #183, #186, #187) had shipped in 0.7.1 and #228 in 0.8.0; their issues were closed on 2026-12-19.
 - **Built 2026-12-19–20**, one PR each into `v0.9`: #258, #261, #262, #263, #231, #234, #210, #124, #242, #245, #260. Settled in review: a usage file that can't be read is never replaced (#234); `setup` writes omp's presenters setting only when it is absent from a config it can read, never before omp moved older settings to `config.yml` (#260); a Claude Code session's mode is the last `entrypoint` in its transcript, since a resumed conversation goes on in the same file (#245). Found on the way and left for later: #276, link checks reading `[[ ]]` inside inline code.
 
+### 0.9.1: maintenance fixes
+
+- Git commands for the vault and project checkouts discard repository-specific environment inherited from Git hooks. Session-start coverage exercises inherited Git directory, work tree and index overrides.
+
 ### Later, only when needed
 - Homebrew tap and `cargo install`, once the install script has users.
 - Search that scales: better ranking (stems, BM25) once vaults reach several hundred notes; semantic search stays optional behind `memory_search`.

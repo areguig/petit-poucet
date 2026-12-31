@@ -74,18 +74,12 @@ fn changed_outside(config: &Config) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::process::Command;
 
     use super::*;
     use crate::init::ensure_repo;
 
     fn run_git(root: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .unwrap();
+        let out = git::git_command(root).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     }
@@ -101,8 +95,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         ensure_repo(root).unwrap();
-        run_git(root, &["config", "user.name", "test"]);
-        run_git(root, &["config", "user.email", "test@example.com"]);
+        git::set_test_identity(root);
         note(root, "Preferences/kept.md", "kept");
         note(root, "Preferences/edited.md", "before");
         note(root, "Preferences/deleted.md", "deleted");

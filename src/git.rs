@@ -1,9 +1,13 @@
+mod command;
+
 use std::fs::File;
 use std::io::{self, Read, Seek};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+pub(crate) use command::git_command;
 
 // A git that waits (a hook, a signing prompt) would hold the vault lock for every agent (#231).
 pub const TIME_LIMIT: Duration = Duration::from_secs(15);
@@ -15,9 +19,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         tempfile::tempfile().map_err(failed)?,
         tempfile::tempfile().map_err(failed)?,
     );
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let mut child = git_command(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -198,6 +200,16 @@ pub fn remote_urls(dir: &Path) -> Vec<String> {
 }
 
 #[cfg(test)]
+pub fn set_test_identity(dir: &Path) {
+    git(dir, &["config", "--local", "user.name", "test"]).unwrap();
+    git(
+        dir,
+        &["config", "--local", "user.email", "test@example.com"],
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs;
 
@@ -208,8 +220,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         init(dir).unwrap();
-        git(dir, &["config", "user.name", "test"]).unwrap();
-        git(dir, &["config", "user.email", "test@example.com"]).unwrap();
+        set_test_identity(dir);
         fs::write(dir.join("kept.md"), "kept").unwrap();
         fs::write(dir.join("staged.md"), "staged").unwrap();
         git(dir, &["add", "staged.md"]).unwrap();

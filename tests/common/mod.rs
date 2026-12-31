@@ -1,11 +1,15 @@
 #![allow(dead_code, reason = "each test file uses a different subset")]
 
+#[path = "../../src/git/command.rs"]
+mod git;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Stdio};
 
 use assert_cmd::Command;
+pub use git::git_command;
 use serde_json::{Value, json};
 
 pub const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vault");
@@ -48,8 +52,8 @@ pub fn stdout(output: &std::process::Output) -> String {
 }
 
 pub fn git_log(vault: &Path) -> String {
-    let out = std::process::Command::new("git")
-        .args(["-C", vault.to_str().unwrap(), "log", "--format=%s"])
+    let out = git_command(vault)
+        .args(["log", "--format=%s"])
         .output()
         .unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -175,9 +179,8 @@ pub fn session_start(home: &Path, agent: &str) -> (String, String) {
 }
 
 pub fn git_status(vault: &Path) -> String {
-    let status = std::process::Command::new("git")
+    let status = git_command(vault)
         .args(["status", "--porcelain"])
-        .current_dir(vault)
         .output()
         .unwrap();
     String::from_utf8_lossy(&status.stdout).into_owned()

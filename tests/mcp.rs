@@ -489,11 +489,7 @@ fn checkout(dir: &Path, remote: &str) {
         &["init", "--quiet"][..],
         &["remote", "add", "origin", remote],
     ] {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .status()
-            .unwrap();
+        let status = common::git_command(dir).args(args).status().unwrap();
         assert!(status.success());
     }
 }
@@ -1175,9 +1171,8 @@ fn usage_rides_with_the_next_commit_and_adds_up_across_machines() {
         "a read never commits"
     );
     client.call("memory_save", note("spaces"));
-    let files = std::process::Command::new("git")
+    let files = common::git_command(&vault)
         .args(["show", "--name-only", "--format=", "HEAD"])
-        .current_dir(&vault)
         .output()
         .unwrap();
     let files = String::from_utf8_lossy(&files.stdout).into_owned();
@@ -1323,7 +1318,7 @@ fn session_starts_beside_saves_and_synced_files_keep_the_vault_whole() {
         .collect();
     assert_eq!(notes.len(), 3 * EACH);
     petit_poucet(home.path()).arg("check").assert().success();
-    let added = std::process::Command::new("git")
+    let added = common::git_command(&vault)
         .args([
             "log",
             "--diff-filter=A",
@@ -1332,7 +1327,6 @@ fn session_starts_beside_saves_and_synced_files_keep_the_vault_whole() {
             "--",
             "Preferences",
         ])
-        .current_dir(&vault)
         .output()
         .unwrap();
     let mut added: Vec<String> = String::from_utf8_lossy(&added.stdout)
@@ -1496,9 +1490,8 @@ fn two_agents_writing_at_once_lose_nothing() {
     let usage = std::fs::read_to_string(files[0].as_ref().unwrap().path()).unwrap();
     let usage: Value = serde_json::from_str(&usage).unwrap();
     assert_eq!(usage["notes"]["Preferences/shared"]["reads"], 2 * EACH);
-    let status = std::process::Command::new("git")
+    let status = common::git_command(&vault)
         .args(["status", "--porcelain"])
-        .current_dir(&vault)
         .output()
         .unwrap();
     // A read never commits on its own: only the last reads' usage may wait for the next commit.
@@ -2091,11 +2084,10 @@ fn search_drops_notes_matching_under_half_the_terms() {
 }
 
 fn git(vault: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = common::git_command(vault)
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(vault)
         .output()
         .unwrap();
     assert!(
@@ -2473,14 +2465,8 @@ fn a_commit_that_never_finishes_is_stopped_and_says_how_to_clear_its_lock() {
     let _ = std::fs::remove_file(vault.join(".git/index.lock"));
     let (is_error, next) = client.call("memory_save", save("Next"));
     assert!(!is_error && !next.contains("not committed"), "{next}");
-    let log = std::process::Command::new("git")
-        .args([
-            "-C",
-            vault.to_str().unwrap(),
-            "log",
-            "--name-only",
-            "--format=",
-        ])
+    let log = common::git_command(&vault)
+        .args(["log", "--name-only", "--format="])
         .output()
         .unwrap();
     let files = String::from_utf8_lossy(&log.stdout);
@@ -2578,13 +2564,8 @@ fn a_commit_made_before_a_stuck_post_commit_hook_counts_as_made() {
     );
     assert!(!is_error && !saved.contains("not committed"), "{saved}");
     assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
-    let committed = std::process::Command::new("git")
-        .args([
-            "-C",
-            vault.to_str().unwrap(),
-            "show",
-            "HEAD:Preferences/made.md",
-        ])
+    let committed = common::git_command(&vault)
+        .args(["show", "HEAD:Preferences/made.md"])
         .output()
         .unwrap();
     let committed = String::from_utf8_lossy(&committed.stdout);
