@@ -469,9 +469,8 @@ fn session_start_ignores_a_project_of_another_repo_with_the_same_folder_name() {
             "git@gitlab.com:someone-else/alpha.git",
         ],
     ] {
-        let status = std::process::Command::new("git")
+        let status = common::git_command(&other_alpha)
             .args(args)
-            .current_dir(&other_alpha)
             .status()
             .unwrap();
         assert!(status.success());
@@ -523,11 +522,7 @@ fn session_start_tells_ssh_ports_apart() {
             &["init", "--quiet"][..],
             &["remote", "add", "origin", &remote],
         ] {
-            let status = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&checkout)
-                .status()
-                .unwrap();
+            let status = common::git_command(&checkout).args(args).status().unwrap();
             assert!(status.success());
         }
         let event = serde_json::json!({"cwd": checkout}).to_string();
@@ -1184,14 +1179,7 @@ fn setup_adds_the_sync_lines_to_an_older_vault_once() {
         .unwrap()
         .replace("*.sync-conflict-*\n", "");
     fs::write(&gitignore, &older).unwrap();
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(&vault)
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let git = |args: &[&str]| common::git_command(&vault).args(args).output().unwrap();
     git(&[
         "-c",
         "user.name=t",
@@ -1237,7 +1225,7 @@ fn sync_without_syncthing_says_how_to_install_it() {
     let bin = only_git_on_path();
 
     // A fresh machine often has no git identity yet: the files are written all the same (#140).
-    let output = without_git_identity(&mut petit_poucet(home.path()))
+    let output = without_git_identity(home.path())
         .env("PATH", bin.path())
         .arg("sync")
         .output()
@@ -1687,7 +1675,10 @@ fn codex_hooks_reply_in_codex_format() {
 }
 
 // A fresh machine or a container often has no git identity, and git must not guess one.
-fn without_git_identity(cmd: &mut assert_cmd::Command) -> &mut assert_cmd::Command {
+fn without_git_identity(home: &Path) -> assert_cmd::Command {
+    let config = home.join("gitconfig-no-identity");
+    fs::write(&config, "[user]\n\tuseConfigOnly = true\n").unwrap();
+    let mut cmd = petit_poucet(home);
     for var in [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
@@ -1696,15 +1687,14 @@ fn without_git_identity(cmd: &mut assert_cmd::Command) -> &mut assert_cmd::Comma
     ] {
         cmd.env_remove(var);
     }
-    cmd.env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "user.useConfigOnly")
-        .env("GIT_CONFIG_VALUE_0", "true")
+    cmd.env("GIT_CONFIG_GLOBAL", config);
+    cmd
 }
 
 #[test]
 fn init_and_setup_work_without_a_git_identity() {
     let home = TempDir::new().unwrap();
-    let output = without_git_identity(&mut petit_poucet(home.path()))
+    let output = without_git_identity(home.path())
         .arg("setup")
         .output()
         .unwrap();
@@ -1722,7 +1712,7 @@ fn init_and_setup_work_without_a_git_identity() {
 
     // Again on the existing vault, which now lacks a line `setup` adds (#140).
     fs::remove_file(home.path().join("agent-memory/.stignore")).unwrap();
-    let output = without_git_identity(&mut petit_poucet(home.path()))
+    let output = without_git_identity(home.path())
         .arg("setup")
         .output()
         .unwrap();
@@ -1743,7 +1733,7 @@ fn init_and_setup_work_without_a_git_identity() {
     // A home of its own: no config left by the setup above.
     let home = TempDir::new().unwrap();
     let vault = home.path().join("vault");
-    let output = without_git_identity(&mut petit_poucet(home.path()))
+    let output = without_git_identity(home.path())
         .args(["init", vault.to_str().unwrap()])
         .output()
         .unwrap();

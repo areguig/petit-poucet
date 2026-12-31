@@ -244,15 +244,8 @@ mod tests {
         ];
         assert_eq!(resolve(&projects, &repo), Some("by-folder"));
 
-        std::process::Command::new("git")
-            .args([
-                "-C",
-                repo.to_str().unwrap(),
-                "remote",
-                "add",
-                "origin",
-                "git@github.com:a/b.git",
-            ])
+        git::git_command(&repo)
+            .args(["remote", "add", "origin", "git@github.com:a/b.git"])
             .status()
             .unwrap();
         assert_eq!(resolve(&projects, &repo), Some("by-remote"));
@@ -265,8 +258,8 @@ mod tests {
         let repo = tmp.path().join("api");
         std::fs::create_dir(&repo).unwrap();
         git::init(&repo).unwrap();
-        std::process::Command::new("git")
-            .args(["-C", repo.to_str().unwrap(), "remote", "add", "origin"])
+        git::git_command(&repo)
+            .args(["remote", "add", "origin"])
             .arg("git@gitlab.com:someone-else/api.git")
             .status()
             .unwrap();
@@ -304,8 +297,8 @@ mod tests {
         let repo = tmp.path().join("app");
         std::fs::create_dir(&repo).unwrap();
         git::init(&repo).unwrap();
-        std::process::Command::new("git")
-            .args(["-C", repo.to_str().unwrap(), "remote", "add", "origin"])
+        git::git_command(&repo)
+            .args(["remote", "add", "origin"])
             .arg("ssh://git@git.example.test:2223/team/app.git")
             .status()
             .unwrap();
