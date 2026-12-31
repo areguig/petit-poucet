@@ -156,7 +156,8 @@ mod tests {
             ..config.limits
         };
         let now = SystemTime::now();
-        record(&config, now, "test").unwrap();
+        // Linux file times can lag the clock by a few milliseconds: the notes must still be newer than the cleanup.
+        record(&config, now - Duration::from_secs(60), "test").unwrap();
         let summary = "x".repeat(200);
         for i in 0..30 {
             fs::create_dir_all(tmp.path().join("Preferences")).unwrap();
