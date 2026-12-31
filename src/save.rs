@@ -196,7 +196,7 @@ fn validate(req: &SaveRequest) -> Result<NoteType, String> {
     for (name, value) in text_fields(req).into_iter().chain(tags).chain(applies_when) {
         if let Some(kind) = secrets::find(value) {
             return Err(format!(
-                "{name} looks like a secret ({kind}): never store secrets"
+                "{name} looks like a secret ({kind}): secrets don't belong in petit-poucet. Keep it in a password or secret manager, and save only where it lives: the item name or a file path."
             ));
         }
     }

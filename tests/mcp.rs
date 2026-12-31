@@ -3,7 +3,8 @@ mod common;
 use std::path::Path;
 
 use common::{
-    Client, connect, git_log, git_status, petit_poucet, review_pages, session_start, start, stdout,
+    Client, connect, git_command, git_log, git_status, petit_poucet, review_pages, session_start,
+    start, stdout,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1639,7 +1640,7 @@ fn a_secret_in_tags_is_refused_on_save_and_reported_by_check() {
     assert!(is_error, "{text}");
     assert_eq!(
         text,
-        "tags looks like a secret (AWS access key): never store secrets"
+        "tags looks like a secret (AWS access key): secrets don't belong in petit-poucet. Keep it in a password or secret manager, and save only where it lives: the item name or a file path."
     );
     assert_eq!(files_under(home.path()), before);
     assert_eq!(git_log(&vault), log_before);
@@ -1670,6 +1671,272 @@ fn a_secret_in_tags_is_refused_on_save_and_reported_by_check() {
         "{report}"
     );
     assert!(!report.contains(&synthetic_key), "{report}");
+}
+
+// All credential values are fabricated, including the JWT signature.
+const SYNTHETIC_SECRETS: [(&str, &str, &str, &str); 14] = [
+    (
+        "edit-key",
+        "https://example.invalid/page (**Edit key:** `{value}`).",
+        "FakeEdit47zQ8mP2",
+        "credential assignment",
+    ),
+    (
+        "padded-edit-key",
+        "Edit key: {value}",
+        "Fake+Edit47z/Q8mP2==",
+        "credential assignment",
+    ),
+    (
+        "cloud-secret",
+        "Secret access key: {value}",
+        "Fake+CloudSecret47z/Q8mP2DemoOnly1234abc",
+        "credential assignment",
+    ),
+    (
+        "cloud-secret-with-slash",
+        "Secret access key: {value}",
+        "FakeCloudSecret47z/Q8mP2DemoOnly1234abcd",
+        "credential assignment",
+    ),
+    (
+        "session",
+        "The sample session uses `{value}`.",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmaXh0dXJlIn0.ZmFrZS1zaWduYXR1cmU",
+        "JWT",
+    ),
+    (
+        "env-aws-secret-access-key",
+        "AWS_SECRET_ACCESS_KEY={value}",
+        "Fake+CloudSecret47z/Q8mP2DemoOnly1234abc",
+        "credential assignment",
+    ),
+    (
+        "env-aws-secret-access-key-spaced",
+        "aws_secret_access_key = {value}",
+        "Fake+CloudSecret47z/Q8mP2DemoOnly1234abc",
+        "credential assignment",
+    ),
+    (
+        "env-cloudflare-api-token",
+        "CLOUDFLARE_API_TOKEN={value}",
+        "FakeEdit47zQ8mP2xyz",
+        "credential assignment",
+    ),
+    (
+        "env-db-password",
+        "DB_PASSWORD={value}",
+        "FakeEdit47zQ8mP2xyz",
+        "credential assignment",
+    ),
+    (
+        "json-client-secret",
+        r#"{"client_secret": "{value}"}"#,
+        "FakeEdit47zQ8mP2xyz",
+        "credential assignment",
+    ),
+    (
+        "json-password",
+        r#"{"password": "{value}"}"#,
+        "FakeEdit47zQ8mP2xyz",
+        "credential assignment",
+    ),
+    (
+        "json-access-token",
+        r#"{"accessToken": "{value}"}"#,
+        "FakeEdit47zQ8mP2xyz",
+        "credential assignment",
+    ),
+    (
+        "quoted-password",
+        r#"The password is "{value}""#,
+        "Fake#Edit47zQ8mP2",
+        "credential assignment",
+    ),
+    (
+        "dotted-api-key",
+        "API key: {value}",
+        "FK.DemoOnly47zQ8mP2.FakeEdit47zQ8mP2",
+        "credential assignment",
+    ),
+];
+
+const CREDENTIAL_REFERENCES: [(&str, &str); 17] = [
+    (
+        "shell-variable",
+        "The API key is `CLOUDFLARE_R2_TOKEN`, set in the shell.",
+    ),
+    (
+        "password-manager-item",
+        "The access token is `github-ci-token-2026` in the password manager.",
+    ),
+    ("edit-key-item", "Edit key: `homelab-page-edit-key-2`"),
+    (
+        "vault-item",
+        "The secret is `prod_db_credentials_v2` in Vault.",
+    ),
+    ("absolute-path", "Edit key: /run/secrets/x1"),
+    ("home-path", "Edit key: ~/keys/page2.txt"),
+    ("dot-relative-path", "Edit key: ./secrets/key1"),
+    ("password-manager-uri", "Edit key: op://vault/item2/field"),
+    ("relative-path", "Edit key: secrets/prod/page-key-2.txt"),
+    (
+        "extensionless-path",
+        "Edit key: secrets/prod/pagekey12345678",
+    ),
+    (
+        "long-extensionless-path",
+        "Secret access key: secrets/prod/pagekey12345678901234567890",
+    ),
+    (
+        "named-shell-variable",
+        "The token is in `CLOUDFLARE_R2_TOKEN`: set it in the shell.",
+    ),
+    (
+        "shell-variable-assignment",
+        "CLOUDFLARE_API_TOKEN=$CLOUDFLARE_TOKEN_2026",
+    ),
+    ("braced-variable", "API key: ${PAGE_KEY_12345678ab}"),
+    ("extension-path", "Edit key: backup2026key01.txt"),
+    (
+        "json-password-manager-uri",
+        r#"{"client_secret": "op://vault/item2/field"}"#,
+    ),
+    (
+        "token-file-path",
+        "API_TOKEN_FILE=/run/secrets/token2026abc",
+    ),
+];
+
+#[test]
+fn credential_references_can_be_saved() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let replies = CREDENTIAL_REFERENCES.map(|(slug, fact)| {
+        let (is_error, reply) = client.call(
+            "memory_save",
+            json!({
+                "type": "reference", "scope": "all repos", "title": slug,
+                "summary": format!("where to find the credential for {slug}"),
+                "fact": fact, "source": "synthetic test data", "how_to_apply": "When editing the page.",
+            }),
+        );
+        (is_error, reply.lines().next().unwrap().to_owned())
+    });
+    drop(client);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        replies,
+        CREDENTIAL_REFERENCES.map(|(slug, _)| (false, format!("saved Preferences/{slug}")))
+    );
+}
+
+#[test]
+fn secrets_are_refused_without_changing_the_vault_or_head() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let (mut child, mut client, _) = start(home.path());
+    let save = json!({
+        "type": "reference", "scope": "all repos", "title": "Page maintenance",
+        "summary": "how to maintain the example page",
+        "fact": concat!(
+            "The git hash is 0123456789abcdef0123456789abcdef01234567. ",
+            "Commit ID: 0123abc. UUID: 123e4567-e89b-12d3-a456-426614174000. ",
+            "The edit key is in the password manager. ",
+            "Edit key: `/run/secrets/example-edit-key`."
+        ),
+        "source": "synthetic test data", "how_to_apply": "When editing the page.",
+    });
+    assert_eq!(
+        client.call("memory_save", save.clone()),
+        (false, saved_preference("page-maintenance"))
+    );
+    petit_poucet(home.path()).arg("check").assert().success();
+
+    let head = || {
+        let output = git_command(&vault)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        stdout(&output)
+    };
+    let replies = SYNTHETIC_SECRETS.map(|(slug, template, value, _)| {
+        let before = files_under(&vault);
+        let head_before = head();
+        let mut rejected = save.clone();
+        rejected["title"] = json!(slug);
+        rejected["fact"] = json!(template.replace("{value}", value));
+        let reply = client.call("memory_save", rejected);
+        (
+            slug,
+            reply,
+            files_under(&vault) == before,
+            head() == head_before,
+        )
+    });
+    drop(client);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        replies,
+        SYNTHETIC_SECRETS.map(|(slug, _, _, kind)| (
+            slug,
+            (true, format!(
+                "fact looks like a secret ({kind}): secrets don't belong in petit-poucet. Keep it in a password or secret manager, and save only where it lives: the item name or a file path."
+            )),
+            true,
+            true,
+        ))
+    );
+}
+
+#[test]
+fn check_reports_secret_kinds_without_values() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    let preferences = vault.join("Preferences");
+    std::fs::create_dir_all(&preferences).unwrap();
+    let notes = SYNTHETIC_SECRETS
+        .map(|(slug, template, value, _)| (slug, template.replace("{value}", value)))
+        .into_iter()
+        .chain(CREDENTIAL_REFERENCES.map(|(slug, body)| (slug, body.to_owned())));
+    for (slug, body) in notes {
+        std::fs::write(
+            preferences.join(format!("{slug}.md")),
+            format!(
+                "---\ntype: reference\nscope: all repos\nsummary: {slug}\ncreated: 2026-12-31\ntags: [agent-memory]\n---\n\n# {slug}\n\n{body}\n\n**Why:** synthetic test data\n"
+            ),
+        )
+        .unwrap();
+    }
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let output = petit_poucet(home.path()).arg("check").output().unwrap();
+    assert!(!output.status.success());
+    let report = stdout(&output);
+    let findings: Vec<_> = report
+        .lines()
+        .filter(|line| line.contains("error: looks like a secret ("))
+        .collect();
+    let mut expected = SYNTHETIC_SECRETS.map(|(slug, _, _, kind)| {
+        format!("Preferences/{slug}.md: error: looks like a secret ({kind})")
+    });
+    expected.sort();
+    assert_eq!(findings, expected);
+    for (_, _, value, _) in SYNTHETIC_SECRETS {
+        assert!(!report.contains(value));
+    }
 }
 
 #[test]
