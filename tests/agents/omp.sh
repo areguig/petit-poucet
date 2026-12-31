@@ -113,7 +113,22 @@ export CHECK_SEARCH_TOOL=mcp__petit_poucet_memory_search CHECK_SEARCH_ARGS='{"qu
 export ANSWER="The answer the user wants to read." CHECK_DONE="Memory checked."
 export SAVE_ARGS='{"type": "feedback", "scope": "all repos", "title": "Screen probe", "summary": "screen probe", "fact": "A fact.", "source": "the agent test", "how_to_apply": "Never."}'
 use_mock_model
-node "$repo/tests/agents/omp_screen.mjs" "$calls" || fail "interactive omp didn't draw the memory check as one row below the answer"
+node "$repo/tests/agents/omp_screen.mjs" "$calls" screen-probe || fail "interactive omp didn't draw the memory check as one row below the answer"
+
+# The same check with the memory tools run as bash commands, the search mixed with a shell command (#281).
+kill "$model_pid"
+: > "$calls"
+export CHECK_SEARCH_TOOL=bash SAVE_TOOL=bash SHELL_OUTPUT=shell-output
+CHECK_SEARCH_ARGS=$(cat <<'JSON'
+{"command": "mcp__petit_poucet_memory_search -j '{\"query\": \"probe\", \"project_dir\": \"/tmp\"}'; printf '%s-%s\\n' shell output"}
+JSON
+)
+SAVE_ARGS=$(cat <<'JSON'
+{"command": "mcp__petit_poucet_memory_save -j '{\"type\": \"feedback\", \"scope\": \"all repos\", \"title\": \"Bash probe\", \"summary\": \"bash probe\", \"fact\": \"Another fact.\", \"source\": \"the agent test\", \"how_to_apply\": \"Never.\"}'"}
+JSON
+)
+use_mock_model
+node "$repo/tests/agents/omp_screen.mjs" "$calls" bash-probe || fail "interactive omp didn't draw the memory work run through bash as expected"
 
 has "$("$pp" setup --check)" '^omp: set up'
 
