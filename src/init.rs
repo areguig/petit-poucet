@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::vault::{INDEX_FILE, PREFERENCES, PROJECTS, Vault, write_atomic};
-use crate::{git, index};
+use crate::{git, index, lock};
 
 pub const GITIGNORE: &str = ".gitignore";
 
@@ -149,6 +149,7 @@ pub fn init(path: Option<PathBuf>) -> Result<String, String> {
         }
     };
 
+    let _lock = lock::vault(&root)?;
     ensure_vault_files(&root)?;
     let vault = Vault::load(&root)?;
     write_atomic(&root.join(INDEX_FILE), &index::generate(&vault))?;
