@@ -134,16 +134,7 @@ pub fn heading(title: &str) -> String {
     format!("\n## {title}\n")
 }
 
-fn page_footer(page: usize, total: usize) -> String {
-    match page < total {
-        true => format!(
-            "(page {page} of {total}: call memory_index again with page={} for the next page.)",
-            page + 1
-        ),
-        false => format!("(page {page} of {total}, the last.)"),
-    }
-}
-
+const TOOL: &str = "memory_index";
 const SHORT_HEAD: &str =
     "Agent memory (petit-poucet) Index: the rules did not fit this page budget.\n";
 const CONFLICTS_TITLE: &str = "Sync conflicts (older copies)";
@@ -156,7 +147,7 @@ pub fn pages(
     head: &str,
     max: usize,
 ) -> Vec<String> {
-    let reserve = page_footer(usize::MAX - 1, usize::MAX).len() + 1;
+    let reserve = paging::footer(usize::MAX - 1, usize::MAX, TOOL).len() + 1;
     let head = if head.len() + reserve <= max {
         head
     } else {
@@ -183,7 +174,7 @@ pub fn pages(
     );
     let total = pages.len();
     for (i, page) in pages.iter_mut().enumerate() {
-        writeln!(page, "{}", page_footer(i + 1, total)).unwrap();
+        writeln!(page, "{}", paging::footer(i + 1, total, TOOL)).unwrap();
     }
     pages
 }
@@ -525,7 +516,10 @@ mod tests {
             assert!(total > 2);
             for (i, page) in pages.iter().enumerate() {
                 assert!(page.len() <= MIN, "{title_len}: {} > {MIN}", page.len());
-                assert_eq!(page.lines().last().unwrap(), page_footer(i + 1, total));
+                assert_eq!(
+                    page.lines().last().unwrap(),
+                    paging::footer(i + 1, total, TOOL)
+                );
             }
             assert_eq!(body_of(&pages, ""), lines.concat(), "title of {title_len}");
         }
