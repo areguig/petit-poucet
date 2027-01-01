@@ -27,7 +27,7 @@ Review the whole diff against this list and fix what it finds:
 - Pull requests: a conventional title, then what changes for the user, how it was tested, and the issue it is for.
 - Hand over a pull request by telling the owner how to try it: `cargo build --release && ./target/release/petit-poucet setup` points every agent at the build, and `setup` from the installed binary points them back (CONTRIBUTING.md).
 - Documentation-only changes (README, `site/`, `docs/`, this file) go to `main` directly, each in its own pull request, as long as they describe the released version: they change nothing users run, and the site deploys from `main`.
-- One pull request at a time: the next one starts only when the current one is green on every OS runner and handed to the owner.
+- Several pull requests may be open at once when they touch different parts of the code; each one is merged only when it is green on every OS runner.
 - Keep your own branches up to date by rebasing onto the base and pushing with `--force-with-lease`; never merge the base into them.
 - Issues: bugs are labelled `bug` only; features and enhancements also get `needs triage` until the owner triages them.
 - No attribution footer or session link in issues, pull requests or comments.
