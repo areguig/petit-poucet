@@ -1163,6 +1163,13 @@ fn usage_rides_with_the_next_commit_and_adds_up_across_machines() {
     };
     let (mut child, mut client, _) = start(home.path());
     client.call("memory_save", note("tabs"));
+    let created = std::fs::read_to_string(vault.join("Preferences/tabs.md"))
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("created: "))
+        .unwrap()
+        .trim_matches('"')
+        .to_owned();
     let commits = git_log(&vault).lines().count();
     client.call("memory_read", json!({"path": "Preferences/tabs"}));
     client.call("memory_read", json!({"path": "Preferences/tabs"}));
@@ -1195,7 +1202,11 @@ fn usage_rides_with_the_next_commit_and_adds_up_across_machines() {
     let (mut other_child, mut other_client, _) = start(other.path());
     other_client.call("memory_read", json!({"path": "Preferences/tabs"}));
     let (pages, _) = review_pages(&mut other_client, false);
-    assert!(pages[0].contains("- tabs | user | 2026-"), "{}", pages[0]);
+    assert!(
+        pages[0].contains(&format!("- tabs | user | {created} |")),
+        "{}",
+        pages[0]
+    );
     assert!(
         pages[0].contains(" | 3r "),
         "2 reads there + 1 here: {}",
