@@ -14,7 +14,7 @@ petit-poucet is one binary. It installs in `~/.local/bin`, keeps memory in a Mar
 
 Run `petit-poucet --version`. If the command isn't found, also try `~/.local/bin/petit-poucet --version` (on Windows: `& "$HOME\.local\bin\petit-poucet.exe" --version`). Keep running petit-poucet the way that worked: if it was the full path, use the full-path form each step below gives.
 
-- **It prints a version from 0.6 on:** run `petit-poucet update` (with the full path: `~/.local/bin/petit-poucet update`, on Windows `& "$HOME\.local\bin\petit-poucet.exe" update`), then go to step 4. It downloads the latest release, checks its SHA-256, replaces the binary and runs `setup` again. `already up to date` is fine too. If it says the binary wasn't installed by the install script, it came from Homebrew, cargo or a build: tell your user to update it the way they installed it, and stop.
+- **It prints a version from 0.6 on:** run `petit-poucet update` (with the full path: `~/.local/bin/petit-poucet update`, on Windows `& "$HOME\.local\bin\petit-poucet.exe" update`), then go to step 4. It downloads the latest release, checks its SHA-256, replaces the binary and runs `setup` again. `already up to date` is fine too. If it says petit-poucet was installed with Homebrew, give your user the command it names, and stop. If it says the binary wasn't installed by the install script, it came from cargo, a build, or Homebrew before 0.10: tell your user to update it the way they installed it, and stop.
 - **It prints a version before 0.6:** that version has no `update` command. Install over it with step 2.
 - **Not found:** go to step 2.
 
@@ -71,7 +71,7 @@ You can't restart yourself, and memory loads at the start of a session. Tell you
 - **Codex:** open it once and trust the new hooks with `/hooks`.
 - **Hermes Agent:** open `hermes` once and approve petit-poucet's hook when it asks.
 - **Windows:** open a new terminal before typing `petit-poucet` by hand.
-- **Updates:** session start says when a new release is out; `petit-poucet update` installs it.
+- **Updates:** session start says when a new release is out, and names the command that installs it.
 
 ## 6. Offer what comes next
 
