@@ -311,6 +311,15 @@ Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, 
 - Git commands for the vault and project checkouts discard repository-specific environment inherited from Git hooks. Session-start coverage exercises inherited Git directory, work tree and index overrides.
 - #288 `init` and `migrate` take the vault writer lock before reading notes or the old Index and hold it through the index write. End-to-end CLI tests verify that both commands use changes made by another lock holder.
 
+### 0.10: memory that stays right when projects change (decided 2027-01-01)
+Owner's decision: small fixes first, then the project lifecycle. One PR per issue into `v0.10`, in this order; GitHub milestone `v0.10.0` holds the list.
+- #302 in OpenCode, the save reminder comes with the user's next message instead of a turn of its own, which an ACP client showed or read aloud. **Built 2027-01-01.**
+- #289 `memory_search` gives the results beyond the first 10.
+- #284 `update` names the Homebrew command; #285 a `doctor` report that reads at a glance.
+- #121 rename or merge a project, designed together with #293 (project keys); the owner sees the design before any code.
+- #90 archived projects, on top of #121.
+- Moved out: #279 (Hermes memory provider, a candidate to lead 0.11), #21, #147 and #167 (one shared design first), #15, #24, #166, #233.
+
 ### Later, only when needed
 - Homebrew tap and `cargo install`, once the install script has users.
 - Search that scales: better ranking (stems, BM25) once vaults reach several hundred notes; semantic search stays optional behind `memory_search`.
