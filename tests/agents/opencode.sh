@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 
 # OpenCode follows XDG; setup writes ~/.config/opencode, where XDG points by default.
-unset XDG_CONFIG_HOME
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1
 # OpenCode's Code Mode offers MCP tools through its `execute` tool, which runs code calling them.
 export REVIEW_TOOL=execute REVIEW_ARGS='{"code": "return await tools[\"petit-poucet\"].memory_review({})"}'
@@ -25,31 +25,42 @@ cat > "$HOME/.config/opencode/opencode.json" <<JSON
 }
 JSON
 has "$("$pp" setup)" '^OpenCode: set up'
+git -C "$HOME/agent-memory" config user.name test
+git -C "$HOME/agent-memory" config user.email test@example.invalid
 doctor
 oversize_memory opencode
-# OpenCode's background service starts here, with this script's environment, and outlives each `opencode run`:
-# the reminder the plugin sends once a turn ends still runs.
-trap 'opencode service stop >/dev/null 2>&1; kill $model_pid' EXIT
-# OpenCode connects MCP servers per folder once a session opens there: a first session in this folder does it.
+# Keep the plugin instance alive across CLI commands; run alone falls back to one server per command.
+opencode serve --service --port 0 </dev/null > "$HOME/service-start" &
+service_pid=$!
+trap 'opencode service stop >/dev/null 2>&1 || kill "$service_pid" 2>/dev/null; kill "$model_pid"' EXIT
+deadline=$(($(date +%s) + 30))
+until grep -q '^server listening on ' "$HOME/service-start"; do
+  kill -0 "$service_pid" 2>/dev/null || fail "OpenCode service exited before listening"
+  [ "$(date +%s)" -lt "$deadline" ] || fail "OpenCode service did not start in 30 s"
+  sleep 0.1
+done
 work=$(mktemp -d)
 cd "$work"
 opencode run warm-up </dev/null >/dev/null
 : > "$calls"
 continue=
 for turn in one two three; do
-  opencode run $continue "$turn" </dev/null >/dev/null
+  opencode run $continue --format json "$turn" </dev/null > "$HOME/answer.jsonl"
   continue=--continue
 done
-cd "$repo"
-# The reminder's own turn, after the third.
-tries=0
-until grep -q 'Memory check' "$calls"; do
-  tries=$((tries + 1))
-  [ "$tries" -le 100 ] || break
-  sleep 0.2
-done
+failed=0
+node "$repo/tests/agents/opencode-cli.mjs" "$calls" "$HOME" "$HOME/answer.jsonl" 3 "$HOME/first-three.jsonl" || failed=1
 # Code Mode lists the tools in a catalog; the server's instructions come with them.
-check_calls "petit-poucet holds the user's memory"
+all_calls=$calls
+calls="$HOME/first-three.jsonl"
+check_calls "petit-poucet holds the user's memory" --no-reminder
+calls=$all_calls
+for turn in four five; do
+  opencode run --continue --format json "$turn" </dev/null > "$HOME/answer.jsonl"
+  case "$turn" in four) count=4 ;; five) count=5 ;; esac
+  node "$repo/tests/agents/opencode-cli.mjs" "$calls" "$HOME" "$HOME/answer.jsonl" "$count" || failed=1
+done
+cd "$repo"
 check_update
 
 big_vault
@@ -67,9 +78,11 @@ check_read
 
 before_save
 cd "$work"
-opencode run --auto petit-poucet-save </dev/null >/dev/null
+node "$repo/tests/agents/opencode-acp.mjs" "$calls" "$HOME" || failed=1
 cd "$repo"
 check_save
+grep -q -F 'A fact.' "$HOME/agent-memory/Preferences/scope-probe.md" || fail "ACP did not save the fact"
+[ "$failed" -eq 0 ] || fail "OpenCode reminder regression"
 
 has "$("$pp" setup --check)" '^OpenCode: set up'
 

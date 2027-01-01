@@ -20,7 +20,7 @@ const DRIVERS = {
       event: { subscribe: async function* () {} },
     };
     await (await import(plugin)).default.setup(ctx);
-    await context({ sessionID: "stuck", system: [] });`,
+    await context({ sessionID: "stuck", system: [], messages: [] });`,
 };
 
 // The plugin's binary is node itself, run in a folder whose "hook" script never ends: `<exe> hook …` then runs it.

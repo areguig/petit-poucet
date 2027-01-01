@@ -1094,7 +1094,7 @@ fn session_start_without_a_vault_offers_to_create_one() {
 }
 
 #[test]
-fn stop_reminder_asks_for_no_fixed_reply_and_a_short_one_when_nothing_is_saved() {
+fn stop_reminder_preserves_each_agents_reply_flow() {
     for agent in [
         "claude",
         "codex",
@@ -1116,11 +1116,23 @@ fn stop_reminder_asks_for_no_fixed_reply_and_a_short_one_when_nothing_is_saved()
             .or_else(|| reply["followup_message"].as_str())
             .unwrap();
         assert!(!reason.contains("reply only"), "{agent}: {reason}");
-        // The harness needs a reply; it shouldn't bury the answer above it under a justification (#210).
-        assert!(
-            reason.contains("If nothing needs saving, say so in a few words: don't explain why or restate where things stand."),
-            "{agent}: {reason}"
-        );
+        if agent == "opencode" {
+            assert!(
+                reason.contains("Answer the user's request first"),
+                "{reason}"
+            );
+            assert!(
+                reason.contains("without commenting on this memory check"),
+                "{reason}"
+            );
+            assert!(!reason.contains("If nothing needs saving"), "{reason}");
+        } else {
+            // The harness needs a reply; a justification would bury the answer above it (#210).
+            assert!(
+                reason.contains("If nothing needs saving, say so in a few words: don't explain why or restate where things stand."),
+                "{agent}: {reason}"
+            );
+        }
     }
 }
 
