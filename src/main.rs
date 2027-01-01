@@ -81,7 +81,11 @@ enum Command {
         agent: agent::Agent,
     },
     /// Diagnose the installation without changing it (0 healthy, 1 errors, 2 warnings)
-    Doctor,
+    Doctor {
+        /// List every check, not only the problems
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Validate the vault
     Check,
     /// Create a vault (default: ~/agent-memory) and the config file
@@ -117,10 +121,10 @@ enum HookEvent {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Command::Doctor => {
+        Command::Doctor { verbose } => {
             let items = doctor::run();
-            for item in &items {
-                println!("{item}");
+            for line in doctor::shown(&items, verbose) {
+                println!("{line}");
             }
             return ExitCode::from(doctor::exit_code(&items));
         }
