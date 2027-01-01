@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{
-    copy_dir, git_command, git_log, git_status, petit_poucet, session_start, start, stdout,
+    Client, command_for, copy_dir, git_command, git_log, git_status, petit_poucet, session_start,
+    start, stdout,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -598,4 +599,183 @@ fn running_an_interrupted_merge_again_finishes_it() {
         "new",
         &["unknown project `old`"],
     );
+}
+
+// A checkout with one commit, so that it can have worktrees.
+fn checkout(dir: &Path, remote: &str) {
+    fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "--quiet"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+    git(dir, &["remote", "add", "origin", remote]);
+}
+
+fn save(client: &mut Client, dir: &Path, title: &str) -> String {
+    let (is_error, reply) = client.call(
+        "memory_save",
+        json!({"type": "project", "project_dir": dir, "title": title,
+               "summary": format!("{title} summary"), "fact": "A fact.",
+               "source": "test on 2027-01-01", "how_to_apply": "Test."}),
+    );
+    assert!(!is_error, "{reply}");
+    reply
+}
+
+// What an agent's session in `dir` loads; it also records where the project is checked out.
+fn loaded(client: &mut Client, dir: &Path) -> String {
+    client.call("memory_index", json!({"project_dir": dir})).1
+}
+
+// The command a reply gives, typed into the platform's shell.
+fn run_printed(home: &Path, reply: &str) -> std::process::Output {
+    let line = reply
+        .lines()
+        .find(|l| l.contains(" merge-project "))
+        .unwrap_or_else(|| panic!("no merge command in {reply}"));
+    let command = line
+        .split_once("then run `")
+        .unwrap()
+        .1
+        .strip_suffix('`')
+        .unwrap();
+    #[cfg(unix)]
+    {
+        command_for(Path::new("sh"), home)
+            .args(["-c", command])
+            .output()
+            .unwrap()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command_for(Path::new("cmd"), home)
+            .raw_arg(format!("/c {command}"))
+            .output()
+            .unwrap()
+    }
+}
+
+// A repo whose remote changed gets a second project on its next save, made from `second_checkout`.
+fn a_split_is_said_and_merged(folder: &str, second_checkout: &str, new: &str) {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let repo = home.path().join("src").join(folder);
+    checkout(&repo, "git@github.com:me/app.git");
+    let second = home.path().join("src").join(second_checkout);
+    if second != repo {
+        git(
+            &repo,
+            &["worktree", "add", "--quiet", second.to_str().unwrap()],
+        );
+    }
+    let (mut child, mut client, _) = start(home.path());
+    assert_eq!(
+        save(&mut client, &repo, "First"),
+        format!("saved Projects/{folder}/first")
+    );
+    loaded(&mut client, &repo);
+    assert_eq!(
+        save(&mut client, &repo, "Second"),
+        format!("saved Projects/{folder}/second")
+    );
+
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "git@github.com:me/tool.git"],
+    );
+    let reply = save(&mut client, &second, "Third");
+    let lines: Vec<&str> = reply.lines().collect();
+    assert_eq!(lines[0], format!("saved Projects/{new}/third"));
+    assert!(
+        lines.len() == 2
+            && lines[1].starts_with(&format!(
+                "this checkout was project `{folder}`; if the repo was renamed, ask the user, then run `"
+            )),
+        "{reply}"
+    );
+
+    let output = run_printed(home.path(), &reply);
+    assert!(
+        output.status.success(),
+        "{reply}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let old_clone = home.path().join("elsewhere/clone");
+    checkout(&old_clone, "https://github.com/me/app");
+    for dir in [&repo, &second, &old_clone] {
+        let index = loaded(&mut client, dir);
+        for name in ["[[first]]", "[[second]]", "[[third]]"] {
+            assert!(index.contains(name), "{}: {index}", dir.display());
+        }
+    }
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_save_that_splits_a_project_prints_the_command_that_merges_it() {
+    a_split_is_said_and_merged("my app", "my app", "me-tool");
+}
+
+#[test]
+fn a_split_from_a_worktree_is_said_too() {
+    a_split_is_said_and_merged("app", "app-worktree", "app-worktree");
+}
+
+#[test]
+fn a_new_project_says_nothing_about_other_repos_or_merged_projects() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let app = home.path().join("src/app");
+    let web = home.path().join("src/web");
+    checkout(&app, "git@github.com:me/app.git");
+    checkout(&web, "git@github.com:me/web.git");
+    let (mut child, mut client, _) = start(home.path());
+    save(&mut client, &app, "First");
+    loaded(&mut client, &app);
+    assert_eq!(save(&mut client, &web, "Other"), "saved Projects/web/other");
+
+    // The project this checkout was recorded under is gone.
+    fs::remove_dir_all(vault.join("Projects/app")).unwrap();
+    git(
+        &app,
+        &["remote", "set-url", "origin", "git@github.com:me/tool.git"],
+    );
+    assert_eq!(save(&mut client, &app, "Again"), "saved Projects/app/again");
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// PowerShell and Git Bash expand `$` even inside double quotes, so no command is given.
+#[cfg(windows)]
+#[test]
+fn a_split_of_a_project_a_windows_shell_would_mangle_gives_no_command() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    let repo = home.path().join("src/my$app");
+    checkout(&repo, "git@github.com:me/app.git");
+    let (mut child, mut client, _) = start(home.path());
+    save(&mut client, &repo, "First");
+    loaded(&mut client, &repo);
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "git@github.com:me/tool.git"],
+    );
+    assert_eq!(
+        save(&mut client, &repo, "Second"),
+        "saved Projects/me-tool/second\nthis checkout was project `my$app`; if the repo was renamed, ask the user"
+    );
+    drop(client);
+    assert!(child.wait().unwrap().success());
 }
