@@ -23,6 +23,8 @@ Review the whole diff against this list and fix what it finds:
 - Before each commit: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`.
 - Commit each finished step locally, conventional style (`feat: …`), one or two lines, no Co-Authored-By trailer.
 - Work on the branch of the version in progress (e.g. `v0.3`, cut from `main`), one pull request per issue targeting it; `main` holds released versions only, because users install from it (the install script and the site come from `main`). Merging to `main`, tagging and releasing happen only after the owner tried the local build and asked for the release (see CONTRIBUTING.md).
+- Branch names: `fix/`, `feat/`, `docs/`, `ci/` or `test/`, then the issue number when there is one, then a few words: `fix/276-markdown-code-links`.
+- Pull requests: a conventional title, then what changes for the user, how it was tested, and the issue it is for.
 - Hand over a pull request by telling the owner how to try it: `cargo build --release && ./target/release/petit-poucet setup` points every agent at the build, and `setup` from the installed binary points them back (CONTRIBUTING.md).
 - Documentation-only changes (README, `site/`, `docs/`, this file) go to `main` directly, each in its own pull request, as long as they describe the released version: they change nothing users run, and the site deploys from `main`.
 - One pull request at a time: the next one starts only when the current one is green on every OS runner and handed to the owner.
