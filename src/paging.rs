@@ -1,3 +1,5 @@
+use crate::context::counted;
+
 pub type Item = (String, String);
 
 // Items are (section, line). A page that continues a section repeats its heading, and a line too long for a page
@@ -43,6 +45,30 @@ pub fn paginate(
         }
     }
     pages
+}
+
+pub fn footer(page: usize, total: usize, tool: &str) -> String {
+    match page < total {
+        true => format!(
+            "(page {page} of {total}: call {tool} again with page={} for the next page.)",
+            page + 1
+        ),
+        false => format!("(page {page} of {total}, the last.)"),
+    }
+}
+
+// `listing` names what is paged, for the error.
+pub fn nth<T>(pages: Vec<T>, number: usize, listing: &str) -> Result<T, String> {
+    let total = pages.len();
+    number
+        .checked_sub(1)
+        .and_then(|i| pages.into_iter().nth(i))
+        .ok_or_else(|| {
+            format!(
+                "page {number} does not exist: this {listing} has {}, from 1",
+                counted(total, "page", "pages")
+            )
+        })
 }
 
 fn shortened(name: &str, max: usize) -> String {

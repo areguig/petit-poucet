@@ -61,6 +61,16 @@ fn an_agent_saves_finds_and_reads_a_note() {
         ["memory_read", "memory_save", "memory_search"],
         "Claude Code loads these schemas up front instead of letting agents guess the arguments"
     );
+    let search = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "memory_search")
+        .unwrap();
+    assert!(
+        search["inputSchema"]["properties"]["page"].is_object(),
+        "{search}"
+    );
 
     let (is_error, missing) = client.call("memory_index", json!({}));
     assert!(
@@ -2698,6 +2708,116 @@ fn search_drops_notes_matching_under_half_the_terms() {
         found,
         "- [[Preferences/jsonb-filters-in-specifications]] — jsonb filters go through cb.function in the repository"
     );
+
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+// `titled` notes match in their title too, so they rank first; all the others tie.
+fn write_zebra_notes(vault: &Path, count: usize, titled: std::ops::Range<usize>) {
+    for i in 0..count {
+        let title = if titled.contains(&i) { "Zebra" } else { "Rule" };
+        std::fs::write(
+            vault.join(format!("Preferences/rule-{i:02}.md")),
+            format!("---\ntype: feedback\nscope: all repos\nsummary: zebra {i:02}\ncreated: 2026-09-01\ntags: [agent-memory]\n---\n# {title} {i}\n\n**Why:** test.\n"),
+        )
+        .unwrap();
+    }
+}
+
+fn zebra_lines(numbers: impl IntoIterator<Item = usize>) -> String {
+    let lines: Vec<String> = numbers
+        .into_iter()
+        .map(|i| format!("- [[Preferences/rule-{i:02}]] — zebra {i:02}"))
+        .collect();
+    lines.join("\n")
+}
+
+fn search_zebra(client: &mut Client, home: &Path, page: Option<usize>) -> (bool, String) {
+    let mut args = json!({"query": "zebra", "project_dir": home});
+    if let Some(page) = page {
+        args["page"] = json!(page);
+    }
+    client.call("memory_search", args)
+}
+
+#[test]
+fn memory_search_pages_through_every_match_in_a_stable_order() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    write_zebra_notes(&vault, 25, 20..25);
+    let (mut child, mut client, _) = start(home.path());
+
+    let mut pages = Vec::new();
+    let mut next = Some(1);
+    while let Some(page) = next {
+        let (is_error, text) = search_zebra(&mut client, home.path(), Some(page));
+        assert!(!is_error, "{text}");
+        next = text
+            .split_once("with page=")
+            .map(|(_, rest)| rest.split_once(' ').unwrap().0.parse::<usize>().unwrap());
+        pages.push(text);
+    }
+
+    assert_eq!(
+        pages,
+        [
+            format!(
+                "{}\n(page 1 of 3: call memory_search again with page=2 for the next page.)",
+                zebra_lines((20..25).chain(0..5))
+            ),
+            format!(
+                "{}\n(page 2 of 3: call memory_search again with page=3 for the next page.)",
+                zebra_lines(5..15)
+            ),
+            format!("{}\n(page 3 of 3, the last.)", zebra_lines(15..20)),
+        ]
+    );
+    assert_eq!(search_zebra(&mut client, home.path(), None).1, pages[0]);
+    for page in [0, 4] {
+        assert_eq!(
+            search_zebra(&mut client, home.path(), Some(page)),
+            (
+                true,
+                format!("page {page} does not exist: this search has 3 pages, from 1")
+            )
+        );
+    }
+
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn memory_search_with_ten_matches_is_one_page_without_a_footer() {
+    let home = TempDir::new().unwrap();
+    let vault = home.path().join("vault");
+    petit_poucet(home.path())
+        .args(["init", vault.to_str().unwrap()])
+        .assert()
+        .success();
+    write_zebra_notes(&vault, 10, 0..0);
+    let (mut child, mut client, _) = start(home.path());
+
+    for page in [None, Some(1)] {
+        assert_eq!(
+            search_zebra(&mut client, home.path(), page),
+            (false, zebra_lines(0..10))
+        );
+    }
+    for page in [0, 2] {
+        assert_eq!(
+            search_zebra(&mut client, home.path(), Some(page)),
+            (
+                true,
+                format!("page {page} does not exist: this search has 1 page, from 1")
+            )
+        );
+    }
 
     drop(client);
     assert!(child.wait().unwrap().success());

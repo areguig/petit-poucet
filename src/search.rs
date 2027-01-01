@@ -2,8 +2,6 @@ use std::collections::BTreeSet;
 
 use crate::{fillers, note::Note};
 
-const MAX_RESULTS: usize = 10;
-
 // English words that say nothing about a note in any query language, even in capitals like the TO of an SQL statement.
 const ALWAYS_FILLERS: [&str; 20] = [
     "am", "an", "as", "at", "be", "by", "do", "he", "if", "in", "is", "it", "me", "my", "of", "on",
@@ -112,11 +110,7 @@ pub fn search<'a>(notes: impl Iterator<Item = &'a Note>, query: &str) -> Vec<&'a
             .then_with(|| b.1.total_cmp(&a.1))
             .then_with(|| a.2.path.cmp(&b.2.path))
     });
-    scored
-        .into_iter()
-        .take(MAX_RESULTS)
-        .map(|(_, _, n)| n)
-        .collect()
+    scored.into_iter().map(|(_, _, n)| n).collect()
 }
 
 #[cfg(test)]
