@@ -80,23 +80,21 @@ pub fn finish(
     Ok((vault, warning))
 }
 
-// Applies `rewrite` to the body of every other note that links to `target`; returns the files it changed.
-pub fn rewrite_links(
-    vault: &Vault,
-    target: &str,
+// Applies `rewrite` to the body of each of `notes` with a link `points_to` picks; returns the files it changed.
+pub fn rewrite_links<'a>(
+    root: &Path,
+    notes: impl IntoIterator<Item = &'a Note>,
+    points_to: impl Fn(&str) -> bool,
     rewrite: impl Fn(&str) -> String,
 ) -> Result<Vec<String>, String> {
     let mut changed = Vec::new();
-    for note in &vault.notes {
-        if note.path == target || !note::links(&note.body).any(|link| link == target) {
+    for note in notes {
+        if !note::links(&note.body).any(&points_to) {
             continue;
         }
         let file = format!("{}.md", note.path);
-        let text = fs::read_to_string(vault.root.join(&file)).map_err(|e| e.to_string())?;
-        write_atomic(
-            &vault.root.join(&file),
-            &note::rewrite_body(&text, &rewrite),
-        )?;
+        let text = fs::read_to_string(root.join(&file)).map_err(|e| e.to_string())?;
+        write_atomic(&root.join(&file), &note::rewrite_body(&text, &rewrite))?;
         changed.push(file);
     }
     Ok(changed)

@@ -45,7 +45,13 @@ pub fn delete(
 
     let file = format!("{path}.md");
     fs::remove_file(vault.root.join(&file)).map_err(|e| e.to_string())?;
-    let unlinked = change::rewrite_links(&vault, path, |body| note::unlink(body, path, title))?;
+    let others = vault.notes.iter().filter(|n| n.path != path);
+    let unlinked = change::rewrite_links(
+        &vault.root,
+        others,
+        |link| link == path,
+        |body| note::unlink(body, path, title),
+    )?;
 
     let mut changed = vec![file];
     changed.extend(unlinked.iter().cloned());
