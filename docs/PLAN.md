@@ -312,13 +312,13 @@ Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, 
 - #288 `init` and `migrate` take the vault writer lock before reading notes or the old Index and hold it through the index write. End-to-end CLI tests verify that both commands use changes made by another lock holder.
 
 ### 0.10: memory that stays right when projects change (decided 2027-01-01)
-Owner's decision: small fixes first, then the project lifecycle. One PR per issue into `v0.10`, in this order; GitHub milestone `v0.10.0` holds the list.
+Owner's decision: small fixes first, then the project lifecycle. One PR per issue into `v0.10`, several at once when they touch different parts of the code; GitHub milestone `v0.10.0` holds the list.
 - #302 in OpenCode, the save reminder comes with the user's next message instead of a turn of its own, which an ACP client showed or read aloud. **Built 2027-01-01.**
 - #289 `memory_search` gives the results beyond the first 10. **Built 2027-01-01.**
 - #284 `update` names the Homebrew command. **Built 2027-01-01.**
-- #285 a `doctor` report that reads at a glance.
-- #121 rename or merge a project, designed together with #293 (project keys); the owner sees the design before any code.
-- #90 archived projects, on top of #121.
+- #285 `doctor` prints a summary and only the problems, each with its real cause; `--verbose` lists every check. No headings, columns or colours: with only the problems shown, they aren't needed. **Built 2027-01-01.**
+- #121 `petit-poucet merge-project <from> <into>` joins a project that a repo rename split in two, and a save that starts such a second project says so with the command. No plain rename: merging the old project into the new one gives the new name, and renaming brought most of the risks (owner's decision 2027-01-01). **Built 2027-01-01.**
+- Dropped from 0.10 (owner's decision 2027-01-01): #293 clean names for new projects, since existing names work and `myrepo` could land beside `MyRepo`; #90 archived projects, since a project's notes load only in its own sessions.
 - Moved out: #279 (Hermes memory provider, a candidate to lead 0.11), #21, #147 and #167 (one shared design first), #15, #24, #166, #233.
 
 ### Later, only when needed
