@@ -52,7 +52,8 @@ pub fn move_note(
     fs::create_dir_all(new_file.parent().unwrap()).map_err(|e| e.to_string())?;
     write_atomic(&new_file, &note::rewrite_body(&text, relink))?;
     fs::remove_file(&old_file).map_err(|e| e.to_string())?;
-    let relinked = change::rewrite_links(&vault, old, relink)?;
+    let others = vault.notes.iter().filter(|n| n.path != old);
+    let relinked = change::rewrite_links(&vault.root, others, |link| link == old, relink)?;
 
     let mut changed = vec![format!("{old}.md"), format!("{new}.md")];
     changed.extend(relinked.iter().cloned());

@@ -184,6 +184,24 @@ pub fn relocate(root: &Path, old: &str, new: Option<&str>) -> Result<(), String>
     write(&file, &activity)
 }
 
+// Moves this machine's counts of several notes in one write. A path without a count is left alone, so that
+// running this again loses nothing.
+pub fn relocate_all(root: &Path, moves: &[(String, String)]) -> Result<(), String> {
+    let file = own_file(root)?;
+    let mut activity = read(&file)?;
+    let mut changed = false;
+    for (old, new) in moves {
+        if let Some(entry) = activity.notes.remove(old) {
+            activity.notes.insert(new.clone(), entry);
+            changed = true;
+        }
+    }
+    match changed {
+        true => write(&file, &activity),
+        false => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
