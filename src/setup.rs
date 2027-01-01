@@ -21,9 +21,10 @@ pub fn run(mode: Mode, only: Option<Agent>) -> Result<(Vec<String>, bool), Strin
     let (mut lines, mut ok) = vault(mode)?;
     let before = lines.len();
     for agent in only.map_or(Agent::ALL.to_vec(), |a| vec![a]) {
-        let (agent_lines, agent_ok) = report(agent, mode, &dirs, only.is_some());
-        ok &= agent_ok;
-        lines.extend(agent_lines);
+        for outcome in report(agent, mode, &dirs, only.is_some()) {
+            ok &= outcome.ok;
+            lines.push(outcome.line(agent));
+        }
     }
     if lines.len() == before {
         let names: Vec<&str> = Agent::ALL.iter().map(|a| a.name()).collect();
@@ -92,26 +93,57 @@ fn vault(mode: Mode) -> Result<(Vec<String>, bool), String> {
     })
 }
 
-// An agent not on this machine is only mentioned when the user named it.
-pub(crate) fn report(agent: Agent, mode: Mode, dirs: &Dirs, named: bool) -> (Vec<String>, bool) {
-    let name = agent.name();
-    if !agent.installed(dirs) {
-        let line = named.then(|| format!("{name}: not found on this machine"));
-        return (line.into_iter().collect(), true);
+pub(crate) enum Part {
+    Wiring,
+    Skills,
+}
+
+pub(crate) struct Outcome {
+    pub part: Part,
+    pub text: String,
+    pub ok: bool,
+}
+
+impl Outcome {
+    fn new(part: Part, (text, ok): (String, bool)) -> Self {
+        Self { part, text, ok }
     }
-    let mut lines = Vec::new();
-    if let Some((line, ok)) = old_plugin(agent, mode, dirs) {
-        lines.push(format!("{name}: {line}"));
+
+    fn line(&self, agent: Agent) -> String {
+        let suffix = match self.part {
+            Part::Wiring => "",
+            Part::Skills => " skills",
+        };
+        format!("{}{suffix}: {}", agent.name(), self.text)
+    }
+}
+
+pub(crate) fn repair_command(agent: Agent) -> String {
+    format!("petit-poucet setup --agent {}", agent.flag())
+}
+
+// An agent not on this machine is only mentioned when the user named it.
+pub(crate) fn report(agent: Agent, mode: Mode, dirs: &Dirs, named: bool) -> Vec<Outcome> {
+    if !agent.installed(dirs) {
+        let absent = ("not found on this machine".to_string(), true);
+        return named
+            .then(|| Outcome::new(Part::Wiring, absent))
+            .into_iter()
+            .collect();
+    }
+    let mut outcomes = Vec::new();
+    if let Some((text, ok)) = old_plugin(agent, mode, dirs) {
+        outcomes.push(Outcome::new(Part::Wiring, (text, ok)));
         // Its hooks would run next to the new ones.
         if !ok {
-            return (lines, false);
+            return outcomes;
         }
     }
-    let (line, ok) = by_config(agent, mode, dirs).unwrap_or_else(|e| (e, false));
-    let (skills, skills_ok) = by_skills(agent, mode, dirs).unwrap_or_else(|e| (e, false));
-    lines.push(format!("{name}: {line}"));
-    lines.push(format!("{name} skills: {skills}"));
-    (lines, ok && skills_ok)
+    let wiring = by_config(agent, mode, dirs).unwrap_or_else(|e| (e, false));
+    let skills = by_skills(agent, mode, dirs).unwrap_or_else(|e| (e, false));
+    outcomes.push(Outcome::new(Part::Wiring, wiring));
+    outcomes.push(Outcome::new(Part::Skills, skills));
+    outcomes
 }
 
 fn old_plugin(agent: Agent, mode: Mode, dirs: &Dirs) -> Option<(String, bool)> {
@@ -120,7 +152,7 @@ fn old_plugin(agent: Agent, mode: Mode, dirs: &Dirs) -> Option<(String, bool)> {
         return None;
     }
     if mode == Mode::Check {
-        let fix = format!("run `petit-poucet setup --agent {}`", agent.flag());
+        let fix = format!("run `{}`", repair_command(agent));
         return Some((
             format!("its old petit-poucet plugin is still installed: {fix}"),
             false,

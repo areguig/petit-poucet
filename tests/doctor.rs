@@ -54,6 +54,26 @@ impl Install {
         self.command().arg("doctor").output().unwrap()
     }
 
+    fn verbose(&self) -> Output {
+        self.command()
+            .args(["doctor", "--verbose"])
+            .output()
+            .unwrap()
+    }
+
+    // The number of checks `--verbose` reports as ok.
+    fn ok_checks(&self) -> usize {
+        stdout(&self.verbose())
+            .lines()
+            .filter(|line| line.contains(": ok: "))
+            .count()
+    }
+
+    fn drop_setting(&self) {
+        let config = fs::read_to_string(self.config()).unwrap();
+        fs::write(self.config(), config.replace("review_max_pages = 10\n", "")).unwrap();
+    }
+
     fn config(&self) -> PathBuf {
         self.home.path().join(".config/petit-poucet/config.toml")
     }
@@ -137,7 +157,7 @@ fn the_snapshot_ignores_git_maintenance_but_not_a_change_to_the_vault() {
 fn a_fresh_home_fails_then_setup_fixes_the_missing_installation() {
     let install = Install::fresh();
     let before = snapshot(install.home.path());
-    let missing = install.doctor();
+    let missing = install.verbose();
     assert_eq!(missing.status.code(), Some(1));
     let text = stdout(&missing);
     assert!(
@@ -161,7 +181,7 @@ fn a_fresh_home_fails_then_setup_fixes_the_missing_installation() {
 fn a_wired_installation_reports_each_agent_and_payload_without_writing() {
     let install = Install::ready();
     let before = snapshot(install.home.path());
-    let output = install.doctor();
+    let output = install.verbose();
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     let text = stdout(&output);
     for line in [
@@ -194,7 +214,7 @@ fn invalid_and_secret_config_values_are_not_echoed() {
     ] {
         fs::write(&config, &invalid).unwrap();
         let before = snapshot(install.home.path());
-        let output = install.doctor();
+        let output = install.verbose();
         assert_eq!(output.status.code(), Some(1));
         let text = stdout(&output);
         assert!(
@@ -331,7 +351,7 @@ fn a_newer_release_warns_without_creating_an_update_cache() {
         .command()
         .env_remove("PETIT_POUCET_NO_UPDATE_CHECK")
         .env("PETIT_POUCET_LATEST_RELEASE", "http://127.0.0.1:1/release")
-        .arg("doctor")
+        .args(["doctor", "--verbose"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
@@ -379,7 +399,7 @@ fn conflicts_and_peer_usage_are_observed_without_creating_machine_state() {
     fs::write(root.join(".usage/local.json"), "{}").unwrap();
     fs::write(root.join(".usage/peer.json"), "{}").unwrap();
     let before = snapshot(install.home.path());
-    let output = install.doctor();
+    let output = install.verbose();
     assert_eq!(output.status.code(), Some(2), "{}", stdout(&output));
     let text = stdout(&output);
     assert!(
@@ -419,7 +439,7 @@ fn unknown_config_keys_and_malformed_agent_files_never_expose_their_values() {
         format!("{text}\nauth_token = 'synthetic-private-value'\n"),
     )
     .unwrap();
-    let output = install.doctor();
+    let output = install.verbose();
     assert_eq!(output.status.code(), Some(2));
     let text = stdout(&output);
     assert!(text.contains("unrecognized or obsolete keys"), "{text}");
@@ -429,7 +449,7 @@ fn unknown_config_keys_and_malformed_agent_files_never_expose_their_values() {
         "{\"token\":\"synthetic-private-value\", broken}",
     )
     .unwrap();
-    let output = install.doctor();
+    let output = install.verbose();
     assert_eq!(output.status.code(), Some(1));
     let text = stdout(&output);
     assert!(text.contains("Claude Code: error:"));
@@ -506,4 +526,144 @@ fn release_lookup_stops_when_a_server_does_not_answer() {
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert!(elapsed < Duration::from_secs(6), "lookup took {elapsed:?}");
     assert!(!install.home.path().join("must-not-be-written").exists());
+}
+
+const HINT: &str = "(`petit-poucet doctor --verbose` lists every check)";
+
+fn summary(counts: &str) -> String {
+    format!(
+        "petit-poucet {}: {counts} {HINT}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+#[test]
+fn a_healthy_install_is_one_line() {
+    let install = Install::ready();
+    let ok = install.ok_checks();
+    let output = install.doctor();
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(
+        stdout(&output),
+        summary(&format!("all good, {ok} checks ok")) + "\n"
+    );
+}
+
+#[test]
+fn only_problems_are_shown_errors_first_after_their_counts() {
+    let install = Install::ready();
+    // The warning is checked before the error, so the order shown is doctor's choice.
+    install.drop_setting();
+    let output = install.doctor();
+    assert_eq!(output.status.code(), Some(2), "{}", stdout(&output));
+    let ok = install.ok_checks();
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines[0], summary(&format!("1 warning, {ok} checks ok")));
+    assert!(
+        lines[1].starts_with("config review_max_pages: warning: "),
+        "{text}"
+    );
+
+    fs::write(install.home.path().join(".claude.json"), "{}").unwrap();
+    let output = install.doctor();
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let ok = install.ok_checks();
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(
+        lines[0],
+        summary(&format!("1 error, 1 warning, {ok} checks ok"))
+    );
+    assert!(lines[1].starts_with("Claude Code: error: "), "{text}");
+    assert!(
+        lines[2].starts_with("config review_max_pages: warning: "),
+        "{text}"
+    );
+}
+
+fn agent_line(output: &Output, agent: &str) -> String {
+    let text = stdout(output);
+    let prefix = format!("{agent}: error: ");
+    text.lines()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("no {agent} error: {text}"))
+        .to_string()
+}
+
+#[test]
+fn a_configuration_an_agent_cannot_parse_is_named_with_the_reason_and_not_quoted() {
+    let install = Install::ready();
+    let codex = install.home.path().join(".codex");
+    fs::create_dir(&codex).unwrap();
+    let setup = install
+        .command()
+        .args(["setup", "--agent", "codex"])
+        .status()
+        .unwrap();
+    assert!(setup.success());
+    for (agent, flag, path, broken, reason) in [
+        (
+            "Claude Code",
+            "claude",
+            install.home.path().join(".claude.json"),
+            "{\"password\":\"hunter22hunter\", broken}",
+            "key must be a string at line 1",
+        ),
+        (
+            "Codex",
+            "codex",
+            codex.join("config.toml"),
+            "motto = correcthorsebattery\n",
+            "TOML parse error at line 1",
+        ),
+    ] {
+        fs::write(&path, broken).unwrap();
+        for output in [install.doctor(), install.verbose()] {
+            assert_eq!(output.status.code(), Some(1));
+            let line = agent_line(&output, agent);
+            assert!(
+                line.contains(&path.display().to_string()) && line.contains(reason),
+                "{line}"
+            );
+            let advice = format!("petit-poucet setup --agent {flag}");
+            assert_eq!(line.matches(&advice).count(), 1, "{line}");
+            for private in ["hunter22hunter", "correcthorsebattery"] {
+                assert!(!stdout(&output).contains(private), "{line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_wiring_and_skills_are_both_named_with_one_advice() {
+    let install = Install::ready();
+    // Joined as `skills::files` does, so the separators match on Windows.
+    let skill = install
+        .home
+        .path()
+        .join(".claude/skills")
+        .join("memory")
+        .join("SKILL.md");
+    fs::remove_file(&skill).unwrap();
+    let line = agent_line(&install.doctor(), "Claude Code");
+    assert_eq!(
+        line,
+        format!(
+            "Claude Code: error: skills: missing or outdated {}; run `petit-poucet setup --agent claude`",
+            skill.display()
+        )
+    );
+
+    fs::write(install.home.path().join(".claude.json"), "{}").unwrap();
+    let line = agent_line(&install.doctor(), "Claude Code");
+    assert_eq!(
+        line,
+        format!(
+            "Claude Code: error: missing the MCP server; skills: missing or outdated {}; run `petit-poucet setup --agent claude`",
+            skill.display()
+        )
+    );
 }

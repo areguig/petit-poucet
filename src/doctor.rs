@@ -1,9 +1,12 @@
+mod agents;
 mod binary;
 mod configuration;
 mod report;
+mod summary;
 
 pub use report::exit_code;
 use report::{Item, Status, quote};
+pub use summary::shown;
 
 use std::fs;
 use std::path::Path;
@@ -12,7 +15,7 @@ use std::time::SystemTime;
 use crate::agent::{Agent, Dirs};
 use crate::config::Config;
 use crate::vault::Vault;
-use crate::{check, cleanup, context, git, hook, project, setup, state, update, usage};
+use crate::{check, cleanup, context, git, hook, project, state, update, usage};
 
 pub fn run() -> Vec<Item> {
     let mut items = vec![Item::new(
@@ -58,17 +61,7 @@ pub fn run() -> Vec<Item> {
             items.push(Item::new(agent.name(), Status::Info, "not installed", None));
             continue;
         }
-        let (_, wired) = setup::report(agent, setup::Mode::Check, &dirs, true);
-        items.push(Item::new(
-            agent.name(),
-            if wired { Status::Ok } else { Status::Error },
-            if wired {
-                "wired (configuration and skills)"
-            } else {
-                "configuration or skills missing, invalid or outdated"
-            },
-            (!wired).then(|| format!("petit-poucet setup --agent {}", agent.flag())),
-        ));
+        items.push(agents::wiring(agent, &dirs));
         if let (Some(config), Some(vault)) = (&config, &vault) {
             items.push(payload(agent, vault, config, notice.as_deref()));
         }
