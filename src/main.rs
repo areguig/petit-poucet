@@ -24,6 +24,7 @@ mod hooks_json;
 mod index;
 mod init;
 mod lock;
+mod merge_project;
 mod migrate;
 mod move_note;
 mod note;
@@ -88,6 +89,8 @@ enum Command {
     Init { path: Option<PathBuf> },
     /// Upgrade an existing vault to the current format
     Migrate,
+    /// Move a project's notes, links and remotes into another; update other machines' .stignore first
+    MergeProject { from: String, into: String },
     /// Set up memory for the agents on this machine (and create the vault if there's none)
     Setup {
         /// Only this agent
@@ -132,6 +135,12 @@ fn main() -> ExitCode {
         Command::Serve => Config::load().and_then(server::serve).map(|()| true),
         Command::Migrate => Config::load()
             .and_then(|config| migrate::migrate(&config))
+            .map(|report| {
+                println!("{report}");
+                true
+            }),
+        Command::MergeProject { from, into } => Config::load()
+            .and_then(|config| merge_project::merge_project(&config, &from, &into))
             .map(|report| {
                 println!("{report}");
                 true

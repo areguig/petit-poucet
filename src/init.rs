@@ -71,13 +71,26 @@ fn put_first(file: &Path, entries: &[&str]) -> Result<(), String> {
 // What the user left out, such as work projects an always-on machine must never receive: not comments (`//`),
 // directives (`#escape=`, `#include`) nor `!` lines, which include files back.
 pub fn own_ignore_lines(root: &Path) -> Vec<String> {
+    ignore_file_lines(root)
+        .into_iter()
+        .filter(|line| !line.is_empty() && !["//", "#", "!"].iter().any(|p| line.starts_with(p)))
+        .filter(|line| !NOT_SYNCED.contains(&line.as_str()))
+        .collect()
+}
+
+// The lines that pull in more patterns from other files.
+pub fn included_ignore_files(root: &Path) -> Vec<String> {
+    ignore_file_lines(root)
+        .into_iter()
+        .filter(|line| line.starts_with("#include"))
+        .collect()
+}
+
+fn ignore_file_lines(root: &Path) -> Vec<String> {
     fs::read_to_string(root.join(STIGNORE))
         .unwrap_or_default()
         .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !["//", "#", "!"].iter().any(|p| line.starts_with(p)))
-        .filter(|line| !NOT_SYNCED.contains(line))
-        .map(str::to_string)
+        .map(|line| line.trim().to_string())
         .collect()
 }
 
