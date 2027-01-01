@@ -17,12 +17,13 @@ use crate::vault::Vault;
 const FIRST_REMINDER: u32 = 3;
 const EVERY: u32 = 10;
 
-// Do not require silence: some harnesses retry or error on an empty response.
-const REMINDER: &str = "Memory check: did this session produce a user decision, correction or preference, \
+const MEMORY_CHECK: &str = "Memory check: did this session produce a user decision, correction or preference, \
 or a fact you verified that no file, git history or command shows again, that a later session will use \
 and memory doesn't hold yet or holds wrongly? Not what this session did, nor a go-ahead for one action. \
-If yes, save or fix it with memory_save. \
-If nothing needs saving, say so in a few words: don't explain why or restate where things stand. \
+If yes, save or fix it with memory_save.";
+
+// Some harnesses retry or error on an empty response to a standalone reminder.
+const REMINDER_FOLLOWUP: &str = "If nothing needs saving, say so in a few words: don't explain why or restate where things stand. \
 If you were waiting for the user's answer or approval, keep waiting. \
 Otherwise carry on with any unfinished task, or end your turn as usual.";
 
@@ -169,8 +170,12 @@ pub fn stop(agent: Agent, event: &Value) -> Option<Value> {
     };
     let due = count >= FIRST_REMINDER && (count - FIRST_REMINDER).is_multiple_of(EVERY);
     due.then(|| {
+        let followup = match agent {
+            Agent::Opencode => "Answer the user's request first. Handle the memory check alongside it, without commenting on this memory check in your reply.",
+            _ => REMINDER_FOLLOWUP,
+        };
         agent.stop_reply(
-            REMINDER,
+            &format!("{MEMORY_CHECK} {followup}"),
             &format!("{PEBBLE} checking whether this session is worth remembering"),
         )
     })
