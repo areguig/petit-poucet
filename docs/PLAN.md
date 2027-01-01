@@ -314,7 +314,7 @@ Owner's decision: fixes before features; the project lifecycle (#121, #90, #21, 
 ### 0.10: memory that stays right when projects change (decided 2027-01-01)
 Owner's decision: small fixes first, then the project lifecycle. One PR per issue into `v0.10`, in this order; GitHub milestone `v0.10.0` holds the list.
 - #302 in OpenCode, the save reminder comes with the user's next message instead of a turn of its own, which an ACP client showed or read aloud. **Built 2027-01-01.**
-- #289 `memory_search` gives the results beyond the first 10.
+- #289 `memory_search` gives the results beyond the first 10. **Built 2027-01-01.**
 - #284 `update` names the Homebrew command; #285 a `doctor` report that reads at a glance.
 - #121 rename or merge a project, designed together with #293 (project keys); the owner sees the design before any code.
 - #90 archived projects, on top of #121.

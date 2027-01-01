@@ -15,11 +15,13 @@ use crate::config::Config;
 use crate::delete::{self, DeleteRequest};
 use crate::guard::ReadLog;
 use crate::move_note::{self, MoveRequest};
-use crate::note::Place;
+use crate::note::{Note, Place};
 use crate::review_session::ReviewSession;
 use crate::save::{self, SaveRequest};
 use crate::vault::{Vault, note_file};
-use crate::{change, cleanup, context, index, lock, search, usage};
+use crate::{change, cleanup, context, index, lock, paging, search, usage};
+
+const SEARCH_PAGE_NOTES: usize = 10;
 
 // Clients that don't run hooks (Copilot in JetBrains IDEs) never get the session-start context.
 const INSTRUCTIONS: &str = "petit-poucet holds the user's memory: rules, decisions and verified facts. \
@@ -73,6 +75,8 @@ pub struct SearchRequest {
     query: String,
     /// The agent's working directory, used to find the project.
     project_dir: PathBuf,
+    /// Page to read, from 1 (the default): 10 results per page.
+    page: Option<usize>,
 }
 
 impl Server {
@@ -119,14 +123,29 @@ fn page_of(
         return Ok(whole);
     }
     let pages = index::pages(sections, topics, conflicts, head, max);
-    let number = page.unwrap_or(1);
+    paging::nth(pages, page.unwrap_or(1), "Index")
+}
+
+// One page of the ranked notes; a footer only when there are several.
+fn search_page(found: &[&Note], page: Option<usize>) -> Result<String, String> {
+    let pages: Vec<&[&Note]> = found.chunks(SEARCH_PAGE_NOTES).collect();
     let total = pages.len();
-    number
-        .checked_sub(1)
-        .and_then(|i| pages.into_iter().nth(i))
-        .ok_or_else(|| {
-            format!("page {number} does not exist: this Index has {total} pages, from 1")
+    let number = page.unwrap_or(1);
+    let mut lines: Vec<String> = paging::nth(pages, number, "search")?
+        .iter()
+        .map(|n| {
+            format!(
+                "- [[{}]] — {}{}",
+                n.path,
+                n.summary().unwrap_or(index::NO_SUMMARY),
+                index::when_suffix(n)
+            )
         })
+        .collect();
+    if total > 1 {
+        lines.push(paging::footer(number, total, "memory_search"));
+    }
+    Ok(lines.join("\n"))
 }
 
 #[tool_router]
@@ -328,18 +347,7 @@ impl Server {
         if found.is_empty() {
             return Ok("no matches".to_string());
         }
-        let lines: Vec<String> = found
-            .iter()
-            .map(|n| {
-                format!(
-                    "- [[{}]] — {}{}",
-                    n.path,
-                    n.summary().unwrap_or(index::NO_SUMMARY),
-                    index::when_suffix(n)
-                )
-            })
-            .collect();
-        Ok(lines.join("\n"))
+        search_page(&found, req.page)
     }
 }
 
