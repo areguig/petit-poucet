@@ -109,6 +109,29 @@ fn session_start_tells_of_a_newer_release_found_in_the_background() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn session_start_names_the_brew_command_for_a_homebrew_install() {
+    let tmp = TempDir::new().unwrap();
+    let url = release(tmp.path(), "v99.0.0");
+    let (home, latest) = home_with_vault(&url);
+    let (_, link) = common::homebrew_install(home.path());
+    fs::create_dir_all(latest.parent().unwrap()).unwrap();
+    fs::write(&latest, "99.0.0").unwrap();
+    let mut cmd = common::command_for(&link, home.path());
+    cmd.env_remove("PETIT_POUCET_NO_UPDATE_CHECK")
+        .env("PETIT_POUCET_LATEST_RELEASE", &url);
+    let claude = session_start(&mut cmd, "claude");
+    let message = claude["systemMessage"].as_str().unwrap();
+    assert!(
+        message.ends_with(
+            "\n🪨 petit-poucet · 99.0.0 is out: run `brew upgrade petit-poucet && petit-poucet setup`, or ask your agent to"
+        ),
+        "{message}"
+    );
+    assert!(!message.contains("petit-poucet update"), "{message}");
+}
+
 #[test]
 fn an_older_or_unreachable_release_shows_nothing() {
     let tmp = TempDir::new().unwrap();
@@ -439,6 +462,75 @@ fn a_binary_the_install_script_did_not_place_is_never_replaced() {
             && err.contains("update it the way you installed it"),
         "{err}"
     );
+}
+
+#[cfg(unix)]
+struct FakeHomebrew {
+    home: TempDir,
+    exe: PathBuf,
+    link: PathBuf,
+}
+
+#[cfg(unix)]
+impl FakeHomebrew {
+    fn new() -> Self {
+        let home = TempDir::new().unwrap();
+        let (exe, link) = common::homebrew_install(home.path());
+        Self { home, exe, link }
+    }
+
+    fn command(&self, exe: &Path) -> Command {
+        let mut cmd = common::command_for(exe, self.home.path());
+        cmd.env(
+            "PETIT_POUCET_LATEST_RELEASE",
+            release(self.home.path(), &format!("v{}", env!("CARGO_PKG_VERSION"))),
+        );
+        cmd
+    }
+}
+
+#[cfg(unix)]
+fn assert_homebrew_refusal(output: &std::process::Output, exe: &Path) {
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{err}");
+    assert_eq!(
+        err.trim_end(),
+        "petit-poucet: installed with Homebrew: run `brew upgrade petit-poucet && petit-poucet setup`",
+        "{err}"
+    );
+    assert_eq!(
+        fs::read(exe).unwrap(),
+        fs::read(env!("CARGO_BIN_EXE_petit-poucet")).unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn update_refuses_a_homebrew_install_and_names_the_brew_command() {
+    let brew = FakeHomebrew::new();
+    let output = brew.command(&brew.exe).arg("update").output().unwrap();
+    assert_homebrew_refusal(&output, &brew.exe);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_install_dir_variable_does_not_let_update_overwrite_a_homebrew_install() {
+    let brew = FakeHomebrew::new();
+    let output = brew
+        .command(&brew.exe)
+        .env("PETIT_POUCET_INSTALL_DIR", brew.exe.parent().unwrap())
+        .arg("update")
+        .output()
+        .unwrap();
+    assert_homebrew_refusal(&output, &brew.exe);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_recognizes_a_homebrew_install_started_through_its_link() {
+    let brew = FakeHomebrew::new();
+    let output = brew.command(&brew.link).arg("update").output().unwrap();
+    assert_homebrew_refusal(&output, &brew.exe);
 }
 
 // What `update` printed while another handle held the binary open without sharing deletion.

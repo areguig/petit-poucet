@@ -6,7 +6,7 @@ use std::process::Command;
 use semver::Version;
 use sha2::{Digest, Sha256};
 
-use crate::{replace, update};
+use crate::{install, replace, update};
 
 // Where the install scripts download releases from: GitHub, or a test's local copy.
 const RELEASES_ENV: &str = "PETIT_POUCET_RELEASES";
@@ -48,6 +48,13 @@ pub fn upgrade(exe: &Path) -> Result<Option<String>, String> {
 
 // Installed another way (Homebrew, cargo install, a build under target/): that way updates it.
 fn check_installed_by_script(exe: &Path) -> Result<(), String> {
+    // Before the install dir: pointed at the Cellar's bin, it would let update overwrite Homebrew's file.
+    if install::is_homebrew(exe) {
+        return Err(format!(
+            "installed with Homebrew: run `{}`",
+            install::update_command()
+        ));
+    }
     let dir = match std::env::var_os(INSTALL_DIR_ENV) {
         Some(dir) => PathBuf::from(dir),
         None => std::env::home_dir()

@@ -23,6 +23,7 @@ mod hook_command;
 mod hooks_json;
 mod index;
 mod init;
+mod install;
 mod lock;
 mod merge_project;
 mod migrate;

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::report::{Item, Status, quote};
-use crate::update;
+use crate::{install, update};
 
 pub fn on_path(exe: &Path, found: Option<&Path>) -> Item {
     if found.is_some_and(|found| same_file::is_same_file(exe, found).unwrap_or(false)) {
@@ -51,7 +51,7 @@ fn release_status(latest: Option<semver::Version>) -> (Item, Option<String>) {
                 "release",
                 Status::Warning,
                 format!("{latest} is available"),
-                Some("petit-poucet update".into()),
+                Some(install::update_command().into()),
             ),
             Some(update::notice(&latest.to_string())),
         );

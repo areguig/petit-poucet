@@ -59,6 +59,20 @@ pub fn git_log(vault: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+// A fake Homebrew Cellar holding this binary, and the link Homebrew puts in its bin.
+#[cfg(unix)]
+pub fn homebrew_install(home: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let cellar_bin = home.join("Cellar/petit-poucet/0.9.0/bin");
+    fs::create_dir_all(&cellar_bin).unwrap();
+    let exe = cellar_bin.join("petit-poucet");
+    fs::copy(env!("CARGO_BIN_EXE_petit-poucet"), &exe).unwrap();
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let link = bin.join("petit-poucet");
+    std::os::unix::fs::symlink(&exe, &link).unwrap();
+    (exe, link)
+}
+
 pub fn copy_dir(from: &Path, to: &Path) {
     for entry in walkdir::WalkDir::new(from) {
         let entry = entry.unwrap();
