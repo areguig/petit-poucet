@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use semver::Version;
 
 use crate::config::Config;
+use crate::install;
 use crate::state;
 use crate::vault::write_atomic;
 
@@ -128,7 +129,10 @@ pub fn fetch() -> Option<String> {
 }
 
 pub fn notice(version: &str) -> String {
-    format!("{version} is out: run `petit-poucet update`, or ask your agent to")
+    format!(
+        "{version} is out: run `{}`, or ask your agent to",
+        install::update_command()
+    )
 }
 
 // For `petit-poucet check`.

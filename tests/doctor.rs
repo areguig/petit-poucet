@@ -63,6 +63,16 @@ impl Install {
     }
 }
 
+fn newer_release_url(dir: &Path) -> String {
+    let release = dir.join("release.json");
+    fs::write(&release, "{\"tag_name\":\"v99.0.0\"}").unwrap();
+    let path = release.display().to_string().replace('\\', "/");
+    format!(
+        "file://{}{path}",
+        if path.starts_with('/') { "" } else { "/" }
+    )
+}
+
 // Git's background maintenance after setup's commit can still be changing .git (#250): the vault's commits and status stand for it.
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files: BTreeMap<PathBuf, Vec<u8>> = walkdir::WalkDir::new(root)
@@ -295,15 +305,7 @@ fn a_different_binary_on_path_is_an_error() {
 #[test]
 fn a_newer_release_warns_without_creating_an_update_cache() {
     let install = Install::ready();
-    let release = install.home.path().join("release.json");
-    fs::write(&release, "{\"tag_name\":\"v99.0.0\"}").unwrap();
-    let url = format!(
-        "file:///{}",
-        release
-            .to_string_lossy()
-            .replace('\\', "/")
-            .trim_start_matches('/')
-    );
+    let url = newer_release_url(install.home.path());
     for name in [".curlrc", "_curlrc"] {
         fs::write(
             install.home.path().join(name),
@@ -334,6 +336,32 @@ fn a_newer_release_warns_without_creating_an_update_cache() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert!(stdout(&output).contains("release: info: unavailable"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_newer_release_for_a_homebrew_install_names_brew_and_setup() {
+    let install = Install::ready();
+    let (_, link) = common::homebrew_install(install.home.path());
+    let url = newer_release_url(install.home.path());
+    let path = std::env::join_paths(std::iter::once(link.parent().unwrap().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let output = common::command_for(&link, install.home.path())
+        .env("PATH", path)
+        .env_remove("PETIT_POUCET_NO_UPDATE_CHECK")
+        .env("PETIT_POUCET_LATEST_RELEASE", url)
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let text = stdout(&output);
+    assert_eq!(output.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("release: warning: 99.0.0 is available; run `brew upgrade petit-poucet && petit-poucet setup`"),
+        "{text}"
+    );
+    assert!(!text.contains("petit-poucet update"), "{text}");
 }
 
 #[test]

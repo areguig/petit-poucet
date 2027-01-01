@@ -32,7 +32,7 @@ The script installs the latest release in `~/.local/bin` after checking its SHA-
 petit-poucet update
 ```
 
-It checks the new release the same way, replaces the binary, then runs `setup` again; restart your agents afterwards. Session start tells you when a release is out: run `petit-poucet update`, or ask your agent to. Before 0.6, which has no `update`, run the install script again. A binary installed another way (Homebrew, `cargo install`) updates that way.
+It checks the new release the same way, replaces the binary, then runs `setup` again; restart your agents afterwards. Session start tells you when a release is out: run `petit-poucet update`, or ask your agent to. Before 0.6, which has no `update`, run the install script again. A binary installed another way (Homebrew, `cargo install`) updates that way: with Homebrew, `brew upgrade petit-poucet && petit-poucet setup`.
 
 | Variable | Effect |
 |---|---|
