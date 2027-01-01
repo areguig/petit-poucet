@@ -51,7 +51,7 @@ pub fn powershell(exe: &Path, event: &str, agent: &str) -> String {
 
 // Agents escape the command they hand to `cmd /c`, which turns any quote into `\"`: so the path goes
 // unquoted, as its 8.3 short form when it has spaces.
-fn windows_path(exe: &Path) -> String {
+pub fn windows_path(exe: &Path) -> String {
     let path = exe.display().to_string();
     match path.contains(' ') {
         true => short_path(exe).unwrap_or(path),

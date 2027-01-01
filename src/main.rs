@@ -44,6 +44,7 @@ mod server;
 mod setup;
 mod short_name;
 mod skills;
+mod split;
 mod stale_paths;
 mod state;
 mod stops;

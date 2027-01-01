@@ -10,7 +10,7 @@ use crate::config::Config;
 use crate::note::{self, ALL_REPOS, Frontmatter, NoteType, REQUIRED_TAG};
 use crate::project::{self, IDENTITY_FILE};
 use crate::vault::{PREFERENCES, PROJECTS, TOPICS, Vault, write_atomic};
-use crate::{change, context, duplicates, git, secrets};
+use crate::{change, context, duplicates, git, secrets, split};
 
 const PREFERENCE_SCOPE_REMINDER: &str = "Preferences are cross-project: make sure this one is, and confirm with the user when unsure; otherwise move it to the project or a topic (memory_move). If it applies only in some situations (one stack, one kind of task), give it `applies_when`: it then stays out of the session view and memory_search finds it.";
 
@@ -123,6 +123,11 @@ pub fn save(config: &Config, req: SaveRequest, agent: &str) -> Result<(String, S
     );
     let body = links_by_full_path(&vault, &body);
 
+    // Only a save that creates a project from a checkout can have split one.
+    let split_notice = match (&identity, &req.project_dir) {
+        (Some(_), Some(dir)) => split::notice(&vault, dir, note::Place::of(&path).scope()),
+        _ => None,
+    };
     let file = format!("{path}.md");
     let mut changed = vec![file.clone()];
     if let Some((identity_file, text)) = identity {
@@ -140,6 +145,7 @@ pub fn save(config: &Config, req: SaveRequest, agent: &str) -> Result<(String, S
     let (vault, commit_warning) =
         change::finish(config, changed, &format!("{action}: {path} ({agent})"))?;
     let mut reply = vec![format!("saved {path}")];
+    reply.extend(split_notice);
     let saved = vault
         .notes
         .iter()

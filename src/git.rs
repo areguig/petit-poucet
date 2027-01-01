@@ -2,7 +2,7 @@ mod command;
 
 use std::fs::File;
 use std::io::{self, Read, Seek};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -178,6 +178,12 @@ pub fn files(dir: &Path) -> Vec<String> {
     )
     .map(|out| out.split_terminator('\0').map(str::to_string).collect())
     .unwrap_or_default()
+}
+
+// The git folder a checkout shares with its worktrees, resolved.
+pub fn common_dir(dir: &Path) -> Option<PathBuf> {
+    let out = git(dir, &["rev-parse", "--git-common-dir"]).ok()?;
+    dunce::canonicalize(dir.join(out.trim_end())).ok()
 }
 
 pub fn toplevel(dir: &Path) -> Option<String> {
